@@ -1,6 +1,6 @@
 {
   "name": "@ottili/contracts-core",
-  "version": "3.0.0-alpha.1",
+  "version": "3.0.0-alpha.2",
   "description": "Ottili canonical contracts — schemas, runtime validator and canonical digests (workstream A)",
   "license": "Apache-2.0",
   "type": "module",
