@@ -1,0 +1,777 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-surface/v2",
+  "title": "Ottili Foundation design tokens, themes, component and pattern semantics",
+  "description": "Blueprint chapters 14-15, 19-24 and 40-50. This promotes `contract://platform/foundation-surface/v2` from an owner-hosted surface to a canonical schema, so that the design system is a document a renderer reads rather than a folder of components a renderer imitates. Four rules are structural rather than advisory. First, a semantic colour role resolves to a ramp step, never to a literal: a white-label tenant re-seeds one ramp, and a role that carries its own hex is a role the tenant cannot re-brand. Second, an interactive component declares its role, its accessible name source and its key bindings — a component whose keyboard contract is only in prose is a component whose keyboard contract is untested. Third, the state list is closed and every component that can fail declares which of those states it renders; chapter 36 forbids replacing all errors with a blank screen, and that is enforceable only if there is something specific to render instead. Fourth, a categorical data-visualisation palette must name a non-colour encoding alongside every colour, because colour alone is not a channel every reader has.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "catalogue"],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.foundation.surface/v2"
+    },
+    "catalogue": {
+      "$ref": "#/$defs/surfaceCatalogue"
+    }
+  },
+  "$defs": {
+    "ownerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "revision": {
+      "description": "Crockford base32 without I, L, O and U, so a revision cannot be misread aloud or retyped into a different one.",
+      "type": "string",
+      "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{10,26}$"
+    },
+    "messageKey": {
+      "description": "A key into the message catalogue. Foundation carries no product copy: a visible string in a component descriptor would be product copy in the design system, which chapter 57 and this prompt's no-go list both forbid.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+    },
+    "tokenName": {
+      "description": "Dotted, lower case, ending in a leaf. The first segment is the token family, so a stylesheet generator can emit one custom property per token without a second naming table.",
+      "type": "string",
+      "pattern": "^(color|space|radius|elevation|motion|focus|zindex|type|dataviz|status)\\.[a-z0-9]+([.-][a-z0-9]+)*$"
+    },
+    "rampName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*$"
+    },
+    "rampStep": {
+      "description": "A reference into a palette ramp, never a literal colour. This is the white-label seam: re-seeding `brand` re-colours every role that points into it, and a role that carried its own hex would silently survive the re-seed.",
+      "type": "string",
+      "pattern": "^ramp\\.[a-z][a-z0-9]*\\.(0|25|50|100|200|300|400|500|600|700|800|900|950|1000)$"
+    },
+    "srgbHex": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+    },
+    "paletteRamp": {
+      "description": "One hue as a full set of steps. Steps are literal sRGB because a ramp is where colour actually lives; everything above it is a reference.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "role", "steps"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/rampName"
+        },
+        "role": {
+          "description": "Why the ramp exists. `brand` and `accent` are re-seedable by a tenant; the rest are not, because re-seeding `danger` to a calm green is a safety change dressed as a brand change.",
+          "enum": [
+            "brand",
+            "accent",
+            "neutral",
+            "success",
+            "warning",
+            "danger",
+            "informative",
+            "dataviz"
+          ]
+        },
+        "reseedable": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 14,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["step", "srgb"],
+            "properties": {
+              "step": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "srgb": {
+                "$ref": "#/$defs/srgbHex"
+              }
+            }
+          }
+        }
+      }
+    },
+    "colorRole": {
+      "description": "A semantic colour with one value per mode. Both modes are required: a role defined only for light is a role that renders as an inherited surprise in dark.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "light", "dark", "purpose"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "light": {
+          "$ref": "#/$defs/rampStep"
+        },
+        "dark": {
+          "$ref": "#/$defs/rampStep"
+        },
+        "purpose": {
+          "enum": ["surface", "text", "border", "fill", "overlay", "focus"]
+        },
+        "contrast_pair": {
+          "description": "The role this one must be legible against. Present on every text and border role; the contrast gate measures the pair rather than trusting the palette.",
+          "type": ["string", "null"]
+        },
+        "min_contrast": {
+          "description": "WCAG 2.2 minimum for the pair. 4.5 for body text, 3.0 for large text and for non-text boundaries such as focus rings and input borders.",
+          "type": ["number", "null"],
+          "minimum": 1,
+          "maximum": 21
+        }
+      }
+    },
+    "typeRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "size_px", "line_height_px", "weight"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "size_px": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 72
+        },
+        "line_height_px": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 96
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 800
+        },
+        "tracking_milli_em": {
+          "description": "Letter spacing in thousandths of an em. Integers, because the canonical digest is taken over RFC 8785 JSON and a fractional literal there is a formatting choice pretending to be a value.",
+          "type": ["integer", "null"],
+          "minimum": -100,
+          "maximum": 200
+        }
+      }
+    },
+    "dimensionRole": {
+      "description": "Spacing, radius and any other length. `per_density` carries the compact/comfortable/spacious triple, because density is a layout change and a single number cannot express one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "per_density"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "per_density": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["compact", "comfortable", "spacious"],
+          "properties": {
+            "compact": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 256
+            },
+            "comfortable": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 256
+            },
+            "spacious": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 256
+            }
+          }
+        }
+      }
+    },
+    "elevationRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "level", "shadow_light", "shadow_dark"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "shadow_light": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "shadow_dark": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "motionRole": {
+      "description": "A duration and its reduced-motion policy. The policy is required: a motion token with no stated behaviour under `prefers-reduced-motion` is a token that will animate for the person who asked it not to.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "duration_ms", "easing", "reduced_motion"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "easing": {
+          "enum": ["linear", "standard", "decelerate", "accelerate"]
+        },
+        "reduced_motion": {
+          "description": "`disable` removes the transition entirely; `shorten` clamps it to the instant threshold; `keep` is only legitimate for a non-moving change such as a colour cross-fade, and must state why.",
+          "enum": ["disable", "shorten", "keep"]
+        },
+        "keep_reason": {
+          "type": ["string", "null"],
+          "maxLength": 300
+        }
+      }
+    },
+    "focusRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "width_px", "offset_px", "style"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "width_px": {
+          "description": "WCAG 2.2 focus appearance wants a perimeter at least two device pixels thick.",
+          "type": "number",
+          "minimum": 2,
+          "maximum": 6
+        },
+        "offset_px": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "style": {
+          "enum": ["solid", "double"]
+        }
+      }
+    },
+    "layerRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "index", "traps_focus"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/tokenName"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "traps_focus": {
+          "description": "Whether a surface on this layer takes focus captive. Two layers that both trap focus and can be open at once are a keyboard dead end, and the gate refuses that combination rather than documenting it.",
+          "type": "boolean"
+        }
+      }
+    },
+    "datavizSeries": {
+      "description": "One categorical series slot. The non-colour encoding is required: chapter 44 and the visualisation sheet both say colour alone must not carry meaning, and a palette that only lists hues has already broken that rule.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "color", "dash_pattern", "marker"],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 11
+        },
+        "color": {
+          "$ref": "#/$defs/rampStep"
+        },
+        "dash_pattern": {
+          "enum": ["solid", "dashed", "dotted", "dash-dot", "long-dash"]
+        },
+        "marker": {
+          "enum": ["circle", "square", "triangle", "diamond", "cross", "plus"]
+        }
+      }
+    },
+    "statusRole": {
+      "description": "The status vocabulary the record surfaces share. Intent is separate from colour so the terminal renderer, which has no ramps, still reads the same severity.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "intent", "label_key"],
+      "properties": {
+        "status": {
+          "enum": [
+            "healthy",
+            "warning",
+            "critical",
+            "informative",
+            "neutral",
+            "disabled",
+            "pending",
+            "approved",
+            "rejected",
+            "overdue",
+            "draft",
+            "paused",
+            "running",
+            "queued",
+            "scheduled",
+            "cancelled",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "intent": {
+          "enum": ["neutral", "informative", "success", "warning", "danger"]
+        },
+        "label_key": {
+          "$ref": "#/$defs/messageKey"
+        }
+      }
+    },
+    "tokenSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ramps",
+        "colors",
+        "type",
+        "space",
+        "radius",
+        "elevation",
+        "motion",
+        "focus",
+        "layers",
+        "dataviz",
+        "status"
+      ],
+      "properties": {
+        "ramps": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/paletteRamp"
+          }
+        },
+        "colors": {
+          "type": "array",
+          "minItems": 12,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/colorRole"
+          }
+        },
+        "type": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/typeRole"
+          }
+        },
+        "space": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/dimensionRole"
+          }
+        },
+        "radius": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/dimensionRole"
+          }
+        },
+        "elevation": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/elevationRole"
+          }
+        },
+        "motion": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/motionRole"
+          }
+        },
+        "focus": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/focusRole"
+          }
+        },
+        "layers": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/layerRole"
+          }
+        },
+        "dataviz": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/datavizSeries"
+          }
+        },
+        "status": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/statusRole"
+          }
+        }
+      }
+    },
+    "themeDescriptor": {
+      "description": "A product theme. It names ramp seeds and nothing else — a theme that could redefine a component's states or actions would be a permission boundary wearing a brand, which chapter 22 and `foundation-core/customization` both refuse.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["theme_id", "title_key", "seeds", "supports"],
+      "properties": {
+        "theme_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,32}$"
+        },
+        "title_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "seeds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ramp", "seed_srgb"],
+            "properties": {
+              "ramp": {
+                "$ref": "#/$defs/rampName"
+              },
+              "seed_srgb": {
+                "$ref": "#/$defs/srgbHex"
+              }
+            }
+          }
+        },
+        "supports": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["modes", "densities", "contrast"],
+          "properties": {
+            "modes": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "enum": ["light", "dark"]
+              }
+            },
+            "densities": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "enum": ["compact", "comfortable", "spacious"]
+              }
+            },
+            "contrast": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 2,
+              "items": {
+                "enum": ["standard", "high"]
+              }
+            }
+          }
+        },
+        "logo_url": {
+          "type": ["string", "null"],
+          "maxLength": 512
+        }
+      }
+    },
+    "keyBinding": {
+      "description": "One key and what it does. `chord` is the physical key with modifiers; `action` is the semantic name both renderers implement, so the terminal is not asked to honour a mouse-shaped contract.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chord", "action", "when"],
+      "properties": {
+        "chord": {
+          "type": "string",
+          "pattern": "^(Ctrl\\+|Alt\\+|Shift\\+|Meta\\+)*(F[1-9]|F1[0-2]|[A-Za-z0-9]|Enter|Escape|Tab|Space|Home|End|PageUp|PageDown|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Backspace|Delete|Slash|Comma|Period)$"
+        },
+        "action": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "when": {
+          "description": "The condition under which the binding is live. `always` is rare and suspicious: a grid that swallows ArrowDown when focus is inside a cell editor has taken a key it does not own.",
+          "enum": ["always", "focus_within", "focus_on_trigger", "focus_on_item", "open", "editing"]
+        }
+      }
+    },
+    "componentDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component_id",
+        "family",
+        "renderers",
+        "states",
+        "accessibility",
+        "slots",
+        "since"
+      ],
+      "properties": {
+        "component_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$"
+        },
+        "family": {
+          "enum": [
+            "frame",
+            "navigation",
+            "form",
+            "action",
+            "data",
+            "overlay",
+            "feedback",
+            "state",
+            "flow",
+            "stream",
+            "visualisation",
+            "collaboration"
+          ]
+        },
+        "renderers": {
+          "description": "Which renderers implement this component. A DOM-only component is legitimate; claiming terminal support without a terminal implementation is not, and the conformance run compares this list against what each package actually exports.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "enum": ["dom", "tui"]
+          }
+        },
+        "states": {
+          "description": "The subset of the closed state vocabulary this component renders. This enum is the single authority for the state names: `@ottili/foundation-contracts/renderer` derives its `FeatureStateName` from it rather than repeating it, because two lists of states are two lists that drift, and the drift shows up as a state the renderer knows and the catalogue does not. `ready` is always present; a component that fetches must also list `loading` and `failed`.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 17,
+          "items": {
+            "enum": [
+              "ready",
+              "loading",
+              "empty",
+              "partial",
+              "stale",
+              "offline",
+              "permission_denied",
+              "entitlement_locked",
+              "approval_pending",
+              "rate_limited",
+              "maintenance",
+              "degraded",
+              "contract_mismatch",
+              "conflict",
+              "read_only",
+              "failed"
+            ]
+          }
+        },
+        "accessibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["role", "name_source", "interactive", "keyboard"],
+          "properties": {
+            "role": {
+              "description": "The ARIA or native role. `none` is only for a purely presentational wrapper, and such a component may not be interactive.",
+              "type": "string",
+              "pattern": "^[a-z]+( [a-z]+)*$"
+            },
+            "name_source": {
+              "description": "Where the accessible name comes from. `content` means the visible text is the name; `label_key` means the descriptor names a catalogue key; `caller` means the consumer must pass one, and the conformance run asserts the component refuses to render without it.",
+              "enum": ["content", "label_key", "caller", "none"]
+            },
+            "label_key": {
+              "type": ["string", "null"],
+              "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+            },
+            "interactive": {
+              "type": "boolean"
+            },
+            "keyboard": {
+              "type": "array",
+              "maxItems": 24,
+              "items": {
+                "$ref": "#/$defs/keyBinding"
+              }
+            },
+            "focus_management": {
+              "description": "`trap` captures focus until dismissal and must restore it to the trigger; `roving` moves one tabstop across a set; `contained` keeps focus inside without trapping; `none` adds nothing.",
+              "enum": ["none", "roving", "contained", "trap"]
+            }
+          }
+        },
+        "slots": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "required"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "accepts": {
+                "type": ["string", "null"],
+                "maxLength": 120
+              }
+            }
+          }
+        },
+        "actions": {
+          "description": "Semantic actions the component can emit. Named here so a composition can be assembled from the catalogue without reading a screenshot.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        },
+        "evidence_images": {
+          "description": "Which supplied image the component's grammar was read from. Empty means the component exists for a reason the images do not show, and the source map must say which.",
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "since": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9a-z.]+)?$"
+        }
+      }
+    },
+    "patternDescriptor": {
+      "description": "A composition of components with a named intent. Patterns are how a caller assembles a page without pixel coordinates: the pattern says which components, in which order, carrying which states.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pattern_id", "title_key", "components", "states", "evidence_images"],
+      "properties": {
+        "pattern_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$"
+        },
+        "title_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$"
+          }
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]+$"
+          }
+        },
+        "evidence_images": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      }
+    },
+    "surfaceCatalogue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner", "revision", "tokens", "themes", "components", "patterns"],
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "tokens": {
+          "$ref": "#/$defs/tokenSet"
+        },
+        "themes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/themeDescriptor"
+          }
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 300,
+          "items": {
+            "$ref": "#/$defs/componentDescriptor"
+          }
+        },
+        "patterns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/patternDescriptor"
+          }
+        },
+        "source_digest": {
+          "type": ["string", "null"],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

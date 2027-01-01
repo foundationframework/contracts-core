@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/files-export/v2",
+  "title": "Ottili files — portability export package (PROPOSED-GAP-31)",
+  "description": "Blueprint chapters 30 and 43, workstream H. A privacy case may request an export package: a manifest of file references plus the referenced bytes, delivered as one artefact through a single-use download grant. This schema owns the export record and the manifest shape; the bytes themselves are governed by `contract://platform/files/v2`. Additive to the frozen baseline: every member here is new, and every field the index cannot yet populate is optional.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "export"],
+  "properties": {
+    "schema_version": { "const": "ottili.files-export/v2" },
+    "export": { "$ref": "#/$defs/exportRecord" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "exportState": {
+      "description": "An export is a job, not a reply. `requested` is the only state a caller can create; `building` and `ready` are internal; `failed` is terminal and carries a reason a support ticket can quote.",
+      "enum": ["requested", "building", "ready", "failed", "expired"]
+    },
+    "exportFileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file_id", "version", "digest", "byte_size", "media_type"],
+      "properties": {
+        "file_id": { "$ref": "#/$defs/id" },
+        "version": { "type": "integer", "minimum": 1 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "byte_size": { "type": "integer", "minimum": 0, "maximum": 5497558138880 },
+        "media_type": { "type": "string", "pattern": "^[a-z][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$" },
+        "name": { "type": ["string", "null"], "maxLength": 512 },
+        "company_id": { "$ref": "#/$defs/id" }
+      }
+    },
+    "exportRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "export_id",
+        "case_id",
+        "company_id",
+        "state",
+        "requested_by",
+        "requested_at",
+        "files",
+        "total_byte_size",
+        "manifest_digest",
+        "grant"
+      ],
+      "properties": {
+        "export_id": { "$ref": "#/$defs/id" },
+        "case_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "company_id": { "$ref": "#/$defs/id" },
+        "state": { "$ref": "#/$defs/exportState" },
+        "requested_by": { "$ref": "#/$defs/id" },
+        "requested_at": { "$ref": "$defs/timestamp" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "files": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 10000,
+          "items": { "$ref": "#/$defs/exportFileRef" }
+        },
+        "total_byte_size": { "type": "integer", "minimum": 0 },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "failure_reason": { "type": ["string", "null"], "maxLength": 512 },
+        "grant": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["grant_id", "file_id", "version", "issued_at", "expires_at", "single_use"],
+          "properties": {
+            "grant_id": { "$ref": "#/$defs/id" },
+            "file_id": { "type": "string" },
+            "version": { "type": "integer", "minimum": 1 },
+            "issued_at": { "$ref": "$defs/timestamp" },
+            "expires_at": { "$ref": "$defs/timestamp" },
+            "single_use": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}

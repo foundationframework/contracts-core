@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/route-manifest/v1",
+  "title": "Ottili Route Manifest v1",
+  "description": "Blueprint chapter 17: 'a route manifest generated from owned service contracts replaces manual registration'. Each entry binds one operation to exactly one owner, one contract and one auth scheme. The Registry rejects two owners claiming the same (domain, method, path) authority, and rejects an operation whose declared auth scheme contradicts the auth truth its domain publishes. This manifest is generated from owner-declared contracts — never hand-maintained beside them, which is exactly the drift CURRENT_STATE_EVIDENCE section 9.3 measured in the old OpenAPI artifact.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "domain_id", "owner", "operations", "integrity"],
+  "properties": {
+    "schema_version": { "const": "ottili.route-manifest/v1" },
+    "domain_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "owner": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/operation" }
+    },
+    "integrity": { "$ref": "#/$defs/integrity" }
+  },
+  "$defs": {
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "method",
+        "path",
+        "owner",
+        "contract_id",
+        "auth_scheme",
+        "company_scope",
+        "idempotency",
+        "classification"
+      ],
+      "properties": {
+        "operation_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "method": { "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] },
+        "path": {
+          "type": "string",
+          "pattern": "^/api/v2/[a-z0-9][a-z0-9-]*(/[A-Za-z0-9{}._-]+)*$"
+        },
+        "owner": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "contract_id": {
+          "type": "string",
+          "pattern": "^contract://[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*/v[0-9]+$"
+        },
+        "auth_scheme": {
+          "enum": [
+            "session",
+            "bearer_jwt",
+            "api_key",
+            "internal_service",
+            "operator_admin",
+            "public_anonymous"
+          ]
+        },
+        "company_scope": {
+          "enum": ["company_scoped", "user_scoped", "operator_scoped", "unscoped"]
+        },
+        "idempotency": { "enum": ["required", "supported", "none"] },
+        "revision_precondition": { "enum": ["required", "supported", "none"] },
+        "classification": { "enum": ["public", "internal", "operator"] },
+        "deprecation": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["since", "sunset_at", "adapter_id", "removal_gate"],
+          "properties": {
+            "since": { "type": "string", "format": "date-time" },
+            "sunset_at": { "type": "string", "format": "date-time" },
+            "adapter_id": { "type": "string", "pattern": "^ADP-[A-Z0-9][A-Z0-9-]*$" },
+            "removal_gate": { "type": "string", "minLength": 10, "maxLength": 512 }
+          }
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalization", "digest", "signature"],
+      "properties": {
+        "canonicalization": { "const": "rfc8785-json" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        }
+      }
+    }
+  }
+}

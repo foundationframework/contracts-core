@@ -1,0 +1,770 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/observability/v2",
+  "title": "Ottili telemetry conventions, SLI/SLO catalogue, error budgets, alerts, status and operational readiness",
+  "description": "Blueprint chapters 39 and 87. This promotes `contract://platform/observability/v2` from an owner-hosted surface to a canonical schema: the objective, its measurement, its owner, its runbook and the evidence behind its status are one document, so a status page cannot claim availability the measurement does not support. Two rules are structural rather than advisory. First, a metric's label set is declared and bounded — chapter 39 forbids high-cardinality company and user labels in shared metrics, and a budget that is only written in prose is not a budget. Second, status derives from measured objectives: `sli_backed` is required and a green CI run is not an input, because a passing pipeline says a build worked, not that a customer journey did.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "catalogue"],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.observability/v2"
+    },
+    "catalogue": {
+      "$ref": "#/$defs/objectiveCatalogue"
+    }
+  },
+  "$defs": {
+    "ownerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "metricName": {
+      "description": "Prometheus-style name. The suffix carries the type, so a counter cannot be read as a gauge by a dashboard that guesses.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(_total|_seconds|_bytes|_ratio|_info|_count|_age_seconds)$"
+    },
+    "labelName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "cardinalityClass": {
+      "description": "How many distinct values a label may take. `unbounded` is not a value a shared metric may declare: chapter 39 forbids it outright, and the gate refuses it rather than warning about it. A company or subject identifier belongs in a trace or a log line, where it is indexed once, never in a metric label, where it multiplies every series.",
+      "enum": ["singleton", "small_enum", "bounded_registry", "per_service", "per_route"]
+    },
+    "labelBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "cardinality_class", "max_distinct_values"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/labelName"
+        },
+        "cardinality_class": {
+          "$ref": "#/$defs/cardinalityClass"
+        },
+        "max_distinct_values": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 512
+        }
+      }
+    },
+    "metricConvention": {
+      "description": "One shared metric, its labels and its declared ceiling. `series_ceiling` is the product of the label budgets and is stored rather than computed at read time so a review can see the number that was agreed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "owner", "labels", "series_ceiling", "data_classes"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/metricName"
+        },
+        "kind": {
+          "enum": ["counter", "gauge", "histogram"]
+        },
+        "owner": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "labels": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/labelBudget"
+          }
+        },
+        "series_ceiling": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "data_classes": {
+          "description": "What may appear in this metric's labels. `personal_data` and `secret` are refused by the gate; the enum lists them so the refusal is a rule about a stated value rather than an absence nobody notices.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "public",
+              "operational",
+              "business_contact",
+              "customer_content",
+              "personal_data",
+              "special_category",
+              "company_confidential",
+              "secret"
+            ]
+          }
+        },
+        "help": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 512
+        }
+      }
+    },
+    "redactionRule": {
+      "description": "A field that must never reach a log, a trace attribute, a metric label or an event payload in clear. Matching is by key name and by JSON pointer, never by value shape alone: shape matching redacts a correlation id that happens to be forty characters long and misses a six-character password, which is the exact failure the frozen implementation shipped.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "match", "applies_to", "mechanism", "data_class"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^RED-[A-Z0-9-]{2,32}$"
+        },
+        "match": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": {
+              "enum": ["key_exact", "key_substring", "pointer", "value_pattern"]
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        "applies_to": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "log",
+              "trace_attribute",
+              "metric_label",
+              "event_payload",
+              "audit_receipt",
+              "problem_detail"
+            ]
+          }
+        },
+        "mechanism": {
+          "enum": ["removed", "masked", "hashed_reference", "tokenized"]
+        },
+        "data_class": {
+          "enum": [
+            "secret",
+            "personal_data",
+            "special_category",
+            "customer_content",
+            "company_confidential"
+          ]
+        }
+      }
+    },
+    "samplingRule": {
+      "description": "Sampling is declared, not discovered. An error and a security event are never sampled away — a one-in-a-thousand trace of a failure is a failure nobody can investigate — so `always` is the only rate those decisions accept and the gate enforces it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "signal", "decision", "rate"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SMP-[A-Z0-9-]{2,32}$"
+        },
+        "signal": {
+          "enum": ["trace", "log", "metric_exemplar"]
+        },
+        "decision": {
+          "enum": [
+            "success",
+            "client_error",
+            "server_error",
+            "security_event",
+            "slow_request",
+            "job",
+            "stream"
+          ]
+        },
+        "rate": {
+          "description": "`always` and `never` are values rather than 1.0 and 0.0 so an intent survives a config edit that would otherwise read as a rounding choice.",
+          "oneOf": [
+            {
+              "enum": ["always", "never"]
+            },
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            }
+          ]
+        },
+        "parent_respected": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sliKind": {
+      "enum": ["availability", "latency", "correctness", "freshness", "throughput", "coverage"]
+    },
+    "sli": {
+      "description": "How the objective is measured. `good` and `total` are metric expressions rather than a prose description, because an objective whose numerator nobody can point at is a promise, not a measurement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "good", "total", "window_seconds"],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/sliKind"
+        },
+        "good": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "total": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 7776000
+        },
+        "threshold_seconds": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "owner",
+        "on_call",
+        "service",
+        "journey",
+        "sli",
+        "target_ratio",
+        "error_budget_policy",
+        "alerts",
+        "runbook",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SLO-[A-Z0-9]{2,20}-[A-Z0-9-]{2,48}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200
+        },
+        "owner": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "on_call": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "service": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "journey": {
+          "description": "The customer-visible journey this objective is about. Chapter 87: a health probe tests a dependency boundary and is not a substitute for a golden journey, so an objective must name the journey it stands for.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "sli": {
+          "$ref": "#/$defs/sli"
+        },
+        "target_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "error_budget_policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["window_days", "exhausted_action"],
+          "properties": {
+            "window_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            },
+            "exhausted_action": {
+              "enum": [
+                "freeze_feature_releases",
+                "page_owner",
+                "open_incident",
+                "reduce_load",
+                "notify_only"
+              ]
+            }
+          }
+        },
+        "alerts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/alertRule"
+          }
+        },
+        "runbook": {
+          "description": "A repository-relative path. An objective whose runbook is a link into a wiki nobody can read during an outage has no runbook.",
+          "type": "string",
+          "pattern": "^docs/runbooks/[a-z0-9-]+\\.md$"
+        },
+        "state": {
+          "description": "`declared` means the objective exists and nothing scrapes it. That is an honest state and the status projection treats it as unmeasured, never as met.",
+          "enum": ["declared", "measured", "retired"]
+        },
+        "dependencies": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ownerId"
+          }
+        }
+      }
+    },
+    "alertRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "severity", "condition", "for_seconds", "runbook_anchor"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ALR-[A-Z0-9]{2,20}-[A-Z0-9-]{2,48}$"
+        },
+        "severity": {
+          "enum": ["page", "ticket", "info"]
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "for_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "runbook_anchor": {
+          "description": "The heading inside the objective's runbook that tells the responder what to do. An alert that pages someone at 03:00 towards a document with no matching section is an alert that will be silenced.",
+          "type": "string",
+          "pattern": "^#[a-z0-9-]{3,64}$"
+        },
+        "burn_rate": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "statusRecord": {
+      "description": "The customer-visible status of one component. `sli_backed` false forces `state` to `unknown`: chapter 39 says status derives from measured objectives and release evidence, so a component nobody measures is reported as unmeasured rather than green.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["component", "state", "sli_backed", "computed_at", "inputs"],
+      "properties": {
+        "component": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "state": {
+          "enum": [
+            "operational",
+            "degraded",
+            "partial_outage",
+            "major_outage",
+            "maintenance",
+            "unknown"
+          ]
+        },
+        "sli_backed": {
+          "type": "boolean"
+        },
+        "computed_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["objective_id", "attainment", "budget_remaining_ratio"],
+            "properties": {
+              "objective_id": {
+                "type": "string",
+                "pattern": "^SLO-[A-Z0-9]{2,20}-[A-Z0-9-]{2,48}$"
+              },
+              "attainment": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "budget_remaining_ratio": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "note_key": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+        }
+      }
+    },
+    "incidentReceipt": {
+      "description": "Chapter 87: incident severity, lifecycle and post-incident actions. The receipt binds the objectives the incident consumed budget from, so 'we had an outage' and 'the objective missed' cannot drift apart.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "incident_id",
+        "severity",
+        "opened_at",
+        "state",
+        "components",
+        "objectives",
+        "commander"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.incident-receipt/v1"
+        },
+        "incident_id": {
+          "type": "string",
+          "pattern": "^INC-[0-9]{4}-[0-9]{4}$"
+        },
+        "severity": {
+          "enum": ["sev1", "sev2", "sev3", "sev4"]
+        },
+        "opened_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "mitigated_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "closed_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "state": {
+          "enum": ["open", "mitigated", "closed", "post_incident_pending"]
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ownerId"
+          }
+        },
+        "objectives": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "string",
+            "pattern": "^SLO-[A-Z0-9]{2,20}-[A-Z0-9-]{2,48}$"
+          }
+        },
+        "commander": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "privacy_breach_assessed": {
+          "description": "Chapter 87 requires a privacy/security breach hook. Null means the assessment has not been made, which is different from `false`, and a closed incident with a null assessment is refused.",
+          "type": ["boolean", "null"]
+        },
+        "post_incident_actions": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "owner", "due_at", "state"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^PIA-[0-9]{4}-[0-9]{4}$"
+              },
+              "owner": {
+                "$ref": "#/$defs/ownerId"
+              },
+              "due_at": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "state": {
+                "enum": ["open", "done", "cancelled"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "drillReceipt": {
+      "description": "Chapter 87: a disaster-recovery objective verified by drill, and a service without restore evidence cannot make a restore promise. `verified_by` names what was checked after the restore — a restore that produced a database nobody queried is not evidence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "drill_id",
+        "kind",
+        "component",
+        "executed_at",
+        "outcome",
+        "objective_seconds",
+        "measured_seconds",
+        "verified_by",
+        "evidence_digest"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.drill-receipt/v1"
+        },
+        "drill_id": {
+          "type": "string",
+          "pattern": "^DRL-[A-Z0-9-]{3,32}$"
+        },
+        "kind": {
+          "enum": [
+            "backup_restore",
+            "alert_route",
+            "runbook_walkthrough",
+            "failover",
+            "incident_exercise"
+          ]
+        },
+        "component": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "executed_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "outcome": {
+          "enum": ["pass", "fail", "partial", "not_run", "blocked"]
+        },
+        "objective_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "measured_seconds": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "verified_by": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        "evidence_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 1024
+        }
+      }
+    },
+    "readinessRecord": {
+      "description": "Chapter 87's checklist as data. Every field is required because the point of the list is that an unanswered item is visible; an optional 'restore_runbook' would be answered by omission in exactly the services that need it most.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component",
+        "owner",
+        "on_call",
+        "escalation",
+        "objectives",
+        "dashboards",
+        "runbooks",
+        "capacity_limits",
+        "dependencies",
+        "incident_severity_scheme",
+        "privacy_breach_hook",
+        "status_page_component",
+        "customer_communication_owner",
+        "dr_objective_seconds",
+        "dr_last_drill"
+      ],
+      "properties": {
+        "component": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "owner": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "on_call": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "escalation": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          }
+        },
+        "objectives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^SLO-[A-Z0-9]{2,20}-[A-Z0-9-]{2,48}$"
+          }
+        },
+        "dashboards": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 256
+          }
+        },
+        "runbooks": {
+          "type": "array",
+          "minItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^docs/runbooks/[a-z0-9-]+\\.md(#[a-z0-9-]+)?$"
+          }
+        },
+        "capacity_limits": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dimension", "limit", "unit"],
+            "properties": {
+              "dimension": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64
+              },
+              "limit": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "minItems": 0,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ownerId"
+          }
+        },
+        "incident_severity_scheme": {
+          "description": "The severity ladder this domain uses, spelled out. A reference to a policy document elsewhere is a level of indirection nobody follows at 03:00.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "privacy_breach_hook": {
+          "description": "When and how the data protection officer is brought in. Chapter 87 lists this among the things every production domain must have, and 'we would tell them' is not a hook.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "status_page_component": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "customer_communication_owner": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "dr_objective_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "dr_last_drill": {
+          "description": "The drill id, or null. Null is the honest answer before the first drill and the status projection refuses to publish a restore promise for a component whose last drill is null.",
+          "type": ["string", "null"],
+          "pattern": "^DRL-[A-Z0-9-]{3,32}$"
+        }
+      }
+    },
+    "objectiveCatalogue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generated_at", "objectives", "metrics", "redactions", "sampling", "readiness"],
+      "properties": {
+        "generated_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "objectives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/objective"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/metricConvention"
+          }
+        },
+        "redactions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/redactionRule"
+          }
+        },
+        "sampling": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/samplingRule"
+          }
+        },
+        "readiness": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/readinessRecord"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-message-catalogue/v1",
+  "title": "Ottili Foundation message catalogue: keys, locales, fallback and missing-key reporting",
+  "description": "PROPOSED-GAP-34. The translations surface v2 never shipped. Two rules are structural. First, a catalogue entry is a key plus a map of locale to ICU message; it never carries a rendered string, because a rendered string is product copy and Foundation carries none. Second, the consumer reports missing keys rather than failing closed on a first render: a shell that cannot render a label silently is a shell that teaches the operator their locale is broken, while a shell that renders the key and reports it is a shell that ships translations as they land. Resolution order and pseudo-locale support are declared here so every product agrees on what 'fallback to en' means.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "revision", "catalogue"],
+  "properties": {
+    "schema_version": { "const": "ottili.foundation.message-catalogue/v1" },
+    "revision": { "$ref": "#/$defs/revision" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "supported_locales": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "type": "string", "minLength": 2, "maxLength": 8 }
+    },
+    "pseudo_locales": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "type": "string", "minLength": 2, "maxLength": 8 }
+    },
+    "catalogue": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": { "$ref": "#/$defs/catalogueEntry" }
+    }
+  },
+  "$defs": {
+    "messageKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$",
+      "maxLength": 200
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{10,26}$"
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2}|-[0-9]{3})?$"
+    },
+    "icuMessage": {
+      "description": "ICU MessageFormat 1.6.6. No nested plural/select beyond depth 2; the validator rejects unbalanced braces rather than evaluating them.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "catalogueEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "messages", "owner"],
+      "properties": {
+        "key": { "$ref": "#/$defs/messageKey" },
+        "messages": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "additionalProperties": { "$ref": "#/$defs/icuMessage" }
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$",
+          "maxLength": 64
+        },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

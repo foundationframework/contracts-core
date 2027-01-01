@@ -1,0 +1,417 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/auth/v2",
+  "title": "Ottili session generation, token family, step-up and workload identity",
+  "description": "Blueprint chapter 26 and workstream C. The session is generation-bound: every refresh states the generation it started from, and the server only rotates when that generation is still current. Sign-out, revocation, credential reset and account switch all advance the generation, so an in-flight refresh that resolves afterwards presents a stale generation and is denied — it cannot revive `signed_out`, `revoked` or a newer generation. `F/packages/foundation/auth/src/session-machine.ts` had no such binding: its `REFRESH_SUCCEEDED` and `AUTHENTICATED` transitions carried no guard at all and set `authenticated` from every state, revoked and signed-out included. Terminal states here are absorbing. Invalid expiry data is a terminal reason, never an ignored field: the same legacy file returned `false` from `isExpired` when the timestamp did not parse, which fails open.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "session"],
+  "properties": {
+    "schema_version": { "const": "ottili.auth/v2" },
+    "session": { "$ref": "#/$defs/sessionState" }
+  },
+  "$defs": {
+    "canonicalId": {
+      "description": "Canonical Ottili identifier, identical to the identity contract's grammar.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "generation": {
+      "description": "Monotone session generation. Starts at 1 and only ever increases. Every credential that can produce a new session states the generation it was issued against; the server compares before it rotates.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "assuranceLevel": {
+      "description": "0 unauthenticated, 1 password or federated sign-in, 2 second factor, 3 hardware-bound step-up.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "audience": {
+      "description": "Token audience. Chapter 26 keeps interactive users, service accounts and Bimbos in separate audiences so an interactive token can never be replayed as a service identity.",
+      "enum": [
+        "ottili.interactive",
+        "ottili.service",
+        "ottili.bimbo",
+        "ottili.system",
+        "ottili.public"
+      ]
+    },
+    "sessionStatus": {
+      "description": "`expired`, `revoked` and `signed_out` are absorbing: no event returns a session to `active`. Re-authentication mints a new session with a new family, it does not resurrect the old one.",
+      "enum": [
+        "pending_authorization",
+        "active",
+        "reauthentication_required",
+        "expired",
+        "revoked",
+        "signed_out"
+      ]
+    },
+    "terminalReason": {
+      "enum": [
+        "signed_out",
+        "revoked_by_subject",
+        "revoked_by_operator",
+        "refresh_replay_detected",
+        "credential_reset",
+        "absolute_lifetime_exceeded",
+        "idle_timeout_exceeded",
+        "membership_removed",
+        "expiry_unreadable",
+        "account_switched"
+      ]
+    },
+    "reasonCode": {
+      "description": "The closed refusal vocabulary of the auth domain. A refusal that does not fit one of these codes is a contract change, not a free-text message.",
+      "enum": [
+        "ok",
+        "session_unknown",
+        "session_terminal",
+        "session_generation_stale",
+        "refresh_token_unknown",
+        "refresh_token_expired",
+        "refresh_token_already_rotated",
+        "refresh_family_revoked",
+        "absolute_lifetime_exceeded",
+        "idle_timeout_exceeded",
+        "expiry_unreadable",
+        "assurance_insufficient",
+        "membership_inactive",
+        "credential_reset_required",
+        "step_up_required",
+        "step_up_binding_mismatch",
+        "step_up_replayed",
+        "step_up_expired",
+        "step_up_unsatisfied",
+        "audience_mismatch",
+        "scope_not_granted",
+        "service_lifetime_exceeded",
+        "service_domain_mismatch",
+        "company_binding_violated",
+        "operator_context_required",
+        "consent_required",
+        "device_unrecognised",
+        "pkce_state_mismatch",
+        "pkce_method_unsupported",
+        "pkce_verifier_mismatch",
+        "return_target_not_allowlisted",
+        "rate_limited"
+      ]
+    },
+    "sessionState": {
+      "description": "The server-side session record. `company_id` is the company the session is currently scoped to; it is server-derived from membership and is never taken from a client header. `scope_epoch` advances on every company switch so in-flight company-scoped work, streams, caches and queue messages can be recognised as stale (chapter 27).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "family_id",
+        "subject_id",
+        "audience",
+        "company_id",
+        "generation",
+        "scope_epoch",
+        "status",
+        "assurance_level",
+        "issued_at",
+        "expires_at",
+        "absolute_expires_at",
+        "idle_expires_at",
+        "terminal_at",
+        "terminal_reason"
+      ],
+      "properties": {
+        "session_id": { "$ref": "#/$defs/canonicalId" },
+        "family_id": { "$ref": "#/$defs/canonicalId" },
+        "subject_id": { "$ref": "#/$defs/canonicalId" },
+        "audience": { "$ref": "#/$defs/audience" },
+        "company_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "generation": { "$ref": "#/$defs/generation" },
+        "scope_epoch": { "type": "integer", "minimum": 1 },
+        "status": { "$ref": "#/$defs/sessionStatus" },
+        "assurance_level": { "$ref": "#/$defs/assuranceLevel" },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "absolute_expires_at": { "type": "string", "format": "date-time" },
+        "idle_expires_at": { "type": "string", "format": "date-time" },
+        "terminal_at": { "type": ["string", "null"], "format": "date-time" },
+        "terminal_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            "signed_out",
+            "revoked_by_subject",
+            "revoked_by_operator",
+            "refresh_replay_detected",
+            "credential_reset",
+            "absolute_lifetime_exceeded",
+            "idle_timeout_exceeded",
+            "membership_removed",
+            "expiry_unreadable",
+            "account_switched",
+            null
+          ]
+        }
+      }
+    },
+    "refreshPresentation": {
+      "description": "What a refresh attempt presents. The generation is part of the credential, not derived from the server's current state: that is what makes a stale refresh detectable instead of merely late.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["family_id", "token_id", "presented_generation", "presented_at"],
+      "properties": {
+        "family_id": { "$ref": "#/$defs/canonicalId" },
+        "token_id": { "$ref": "#/$defs/canonicalId" },
+        "presented_generation": { "$ref": "#/$defs/generation" },
+        "presented_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "refreshDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "reason_code", "next_generation", "family_revoked"],
+      "properties": {
+        "decision": { "enum": ["rotate", "deny"] },
+        "reason_code": { "$ref": "#/$defs/reasonCode" },
+        "next_generation": { "type": ["integer", "null"], "minimum": 1 },
+        "family_revoked": {
+          "description": "True when the refusal also destroyed the token family. Presenting an already-rotated token is the signature of a stolen credential, so the family dies with the attempt.",
+          "type": "boolean"
+        }
+      }
+    },
+    "cookieBinding": {
+      "description": "The refresh cookie's binding. There is deliberately no `domain` member: a cookie scoped to a registrable domain is not expressible in this contract, so no configuration mistake can produce one. `secure` and `http_only` are constants because the alternative is not a configuration choice. The name prefix carries the browser-enforced half of the rule — `__Host-` when the path is `/` (which forbids a Domain attribute outright), `__Secure-` when a narrower path is used. `host` must be the exact host that serves the auth surface — a registrable-domain cookie would make one session authority for every subdomain, which chapter 26 forbids and which `F/packages/foundation/auth/src/sign-in-url.ts` documented as the v1 behaviour together with an access token in a readable cookie.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "host", "path", "same_site", "secure", "http_only", "max_age_seconds"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^__(Host|Secure)-[A-Za-z0-9_-]{1,60}$" },
+        "host": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+        },
+        "path": { "type": "string", "pattern": "^/[A-Za-z0-9._~/-]*$" },
+        "same_site": { "enum": ["Strict", "Lax"] },
+        "secure": { "const": true },
+        "http_only": { "const": true },
+        "max_age_seconds": { "type": "integer", "minimum": 1, "maximum": 2592000 }
+      }
+    },
+    "authorizationRequest": {
+      "description": "The PKCE authorization request. `S256` is the only accepted method: `plain` offers no protection and accepting it would make the strongest client no stronger than the weakest.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "client_id",
+        "redirect_uri",
+        "scope",
+        "state",
+        "code_challenge",
+        "code_challenge_method",
+        "return_to"
+      ],
+      "properties": {
+        "client_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "redirect_uri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "scope": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)*$" }
+        },
+        "state": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "code_challenge": { "type": "string", "minLength": 43, "maxLength": 128 },
+        "code_challenge_method": { "const": "S256" },
+        "prompt": {
+          "type": ["string", "null"],
+          "enum": ["none", "login", "consent", "select_account", null]
+        },
+        "max_age_seconds": { "type": ["integer", "null"], "minimum": 0 },
+        "return_to": {
+          "description": "A relative, allowlisted path on the product origin. Absolute URLs are refused: the v1 helper resolved the path against a caller-supplied origin and echoed it back, which is an open redirect at the sign-in surface.",
+          "type": ["string", "null"],
+          "maxLength": 2048
+        }
+      }
+    },
+    "authorizationCallback": {
+      "description": "The raw callback parameters. State is verified before any other field is read — including `error`. The v1 helper read `error` first and returned a provider error without ever comparing state, so an attacker-supplied callback could steer the client's error path.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "code", "error", "error_description"],
+      "properties": {
+        "state": { "type": ["string", "null"], "maxLength": 256 },
+        "code": { "type": ["string", "null"], "maxLength": 2048 },
+        "error": { "type": ["string", "null"], "maxLength": 128 },
+        "error_description": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+    "stepUpChallenge": {
+      "description": "A paused mutation. `binding_digest` covers the operation, its exact input, the policy revision that demanded the challenge and the actor and company it was demanded for. Resuming recomputes the digest from what is presented; a changed input therefore cannot ride an old challenge.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challenge_id",
+        "company_id",
+        "actor_id",
+        "operation_id",
+        "input_digest",
+        "policy_revision",
+        "binding_digest",
+        "required_assurance",
+        "status",
+        "issued_at",
+        "expires_at"
+      ],
+      "properties": {
+        "challenge_id": { "$ref": "#/$defs/canonicalId" },
+        "company_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "actor_id": { "$ref": "#/$defs/canonicalId" },
+        "operation_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "input_digest": { "$ref": "#/$defs/digest" },
+        "policy_revision": {
+          "type": "string",
+          "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+        },
+        "binding_digest": { "$ref": "#/$defs/digest" },
+        "required_assurance": { "$ref": "#/$defs/assuranceLevel" },
+        "status": { "enum": ["pending", "satisfied", "resumed", "expired", "failed"] },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "stepUpResumeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["challenge_id", "operation_id", "input_digest", "policy_revision"],
+      "properties": {
+        "challenge_id": { "$ref": "#/$defs/canonicalId" },
+        "operation_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "input_digest": { "$ref": "#/$defs/digest" },
+        "policy_revision": {
+          "type": "string",
+          "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+        }
+      }
+    },
+    "workloadIdentity": {
+      "description": "A registered non-interactive workload. `domain` is the single policy namespace this workload may be authorized in; a service cannot assert an authorization that belongs to another domain, however many scopes it holds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload_id",
+        "owner",
+        "domain",
+        "audience",
+        "allowed_scopes",
+        "max_token_lifetime_seconds",
+        "company_binding"
+      ],
+      "properties": {
+        "workload_id": { "$ref": "#/$defs/canonicalId" },
+        "owner": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$" },
+        "domain": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "audience": { "enum": ["ottili.service", "ottili.system", "ottili.bimbo"] },
+        "allowed_scopes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "max_token_lifetime_seconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+        "company_binding": {
+          "description": "`inherited` means the token must carry the company of the actor chain that started the work; `fixed` binds one company at registration; `none` is reserved for genuinely company-less platform maintenance and never grants company-scoped access.",
+          "enum": ["inherited", "fixed", "none"]
+        }
+      }
+    },
+    "serviceTokenGrant": {
+      "description": "A minted workload token. Background work keeps the company and the actor/delegation chain that started it (chapter 63), so an audit can always name the human behind a job.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token_id",
+        "workload_id",
+        "domain",
+        "audience",
+        "company_id",
+        "scopes",
+        "actor_chain_digest",
+        "originating_actor_id",
+        "issued_at",
+        "expires_at"
+      ],
+      "properties": {
+        "token_id": { "$ref": "#/$defs/canonicalId" },
+        "workload_id": { "$ref": "#/$defs/canonicalId" },
+        "domain": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "audience": { "enum": ["ottili.service", "ottili.system", "ottili.bimbo"] },
+        "company_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "actor_chain_digest": { "$ref": "#/$defs/digest" },
+        "originating_actor_id": { "$ref": "#/$defs/canonicalId" },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "credentialResetRequest": {
+      "description": "Password change, recovery completion and forced reset all land here. Completing one advances the generation of every session in the subject's account, which is why a reset cannot be outrun by a refresh already in flight.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject_id", "kind", "requested_at", "assurance_level"],
+      "properties": {
+        "subject_id": { "$ref": "#/$defs/canonicalId" },
+        "kind": { "enum": ["password_change", "recovery_completion", "operator_forced_reset"] },
+        "requested_at": { "type": "string", "format": "date-time" },
+        "assurance_level": { "$ref": "#/$defs/assuranceLevel" }
+      }
+    },
+    "deviceConsentGrant": {
+      "description": "A device- and scope-bound consent record. Consent is per company: a grant made in one company never authorises the same scopes in another.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "consent_id",
+        "subject_id",
+        "company_id",
+        "client_id",
+        "device_digest",
+        "scopes",
+        "granted_at",
+        "expires_at",
+        "revoked_at"
+      ],
+      "properties": {
+        "consent_id": { "$ref": "#/$defs/canonicalId" },
+        "subject_id": { "$ref": "#/$defs/canonicalId" },
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "client_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "device_digest": { "$ref": "#/$defs/digest" },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)*$" }
+        },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "revoked_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/compatibility/v1",
+  "title": "Ottili compatibility record and diff classification",
+  "description": "Blueprint chapters 18, 59 and 60. Every release publishes a machine-readable compatibility record; the consumer matrix tests the minimum and maximum supported provider revision, and an undocumented range is incompatible rather than assumed. The `change` vocabulary is the closed classification the compatibility gate produces; `BREAKING` requires a declared major release, and there is no severity below `PATCH` that a diff may fall through to. There is no `PATTERN_WIDENED`: whether one regular expression is a superset of another is not decidable in the general case, so any pattern change is classified as narrowing. Bounds are decidable and therefore carry both directions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "subject", "from_version", "to_version", "severity", "changes"],
+  "properties": {
+    "schema_version": { "const": "ottili.compatibility/v1" },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_id", "kind"],
+      "properties": {
+        "contract_id": {
+          "type": "string",
+          "pattern": "^contract://[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*/v[0-9]+$"
+        },
+        "kind": { "enum": ["schema", "openapi", "event", "action", "workflow-interface"] }
+      }
+    },
+    "from_version": { "$ref": "#/$defs/semver" },
+    "to_version": { "$ref": "#/$defs/semver" },
+    "severity": { "enum": ["NONE", "PATCH", "MINOR", "BREAKING"] },
+    "declared_breaking_release": { "type": ["boolean", "null"] },
+    "changes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/change" }
+    },
+    "ranges": {
+      "type": ["object", "null"],
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" }
+    }
+  },
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "path", "detail"],
+      "properties": {
+        "code": {
+          "enum": [
+            "REQUIRED_FIELD_REMOVED",
+            "REQUIRED_FIELD_ADDED",
+            "OPTIONAL_FIELD_REMOVED",
+            "OPTIONAL_FIELD_ADDED",
+            "FIELD_TYPE_CHANGED",
+            "ENUM_VALUE_REMOVED",
+            "ENUM_VALUE_ADDED",
+            "CONST_CHANGED",
+            "PATTERN_NARROWED",
+            "BOUND_NARROWED",
+            "BOUND_WIDENED",
+            "ADDITIONAL_PROPERTIES_CLOSED",
+            "ADDITIONAL_PROPERTIES_OPENED",
+            "OPERATION_REMOVED",
+            "OPERATION_ADDED",
+            "OPERATION_PATH_CHANGED",
+            "SECURITY_SCHEME_CHANGED",
+            "SECURITY_SCHEME_UNDEFINED",
+            "COMPANY_SCOPE_WIDENED",
+            "IDEMPOTENCY_WEAKENED",
+            "REVISION_PRECONDITION_WEAKENED",
+            "CURSOR_SEMANTICS_CHANGED",
+            "EVENT_TYPE_REMOVED",
+            "EVENT_TYPE_ADDED",
+            "EVENT_REPLAY_INCOMPATIBLE",
+            "ACTION_REMOVED",
+            "ACTION_EFFECT_WIDENED",
+            "ACTION_RETRY_SAFETY_WEAKENED",
+            "WORKFLOW_INPUT_REQUIRED_ADDED",
+            "WORKFLOW_INPUT_REMOVED",
+            "WORKFLOW_OUTPUT_REMOVED",
+            "WORKFLOW_SECRET_ADDED"
+          ]
+        },
+        "severity": { "enum": ["PATCH", "MINOR", "BREAKING"] },
+        "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    }
+  }
+}

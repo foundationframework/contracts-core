@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/policy/v2",
+  "title": "Ottili policy decision, reason codes, obligations and cache key",
+  "description": "Blueprint chapters 28 and 62. Permissions answer whether an actor may perform an action; entitlements answer whether the company holds the capability; feature flags answer whether a rollout is enabled. They are separate decisions and this contract keeps them separate reason codes. The server is the authority — a frontend state, a UI route or a cached grant never authorises a mutation. Deny is the default: an action with no matching rule is `no_matching_rule`, never an allow. `cacheKeyInput` names every authorization-relevant dimension; the cache key is the canonical digest of exactly that object, so a decision cannot be reused across a dimension it was not decided for.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "decision"],
+  "properties": {
+    "schema_version": { "const": "ottili.policy/v2" },
+    "decision": { "$ref": "#/$defs/decisionResponse" }
+  },
+  "$defs": {
+    "canonicalId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "policyRevisionId": {
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "actionId": {
+      "description": "`<namespace>.<resource>.<verb>`. The namespace root is the owning domain. Platform may only publish rules in its own namespaces; an HQ, LD3 or Rooke right is declared by its product owner and merely uses this vocabulary.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+){2,}$"
+    },
+    "actorType": {
+      "enum": ["user", "service_account", "bimbo", "system", "anonymous"]
+    },
+    "audience": {
+      "enum": [
+        "ottili.interactive",
+        "ottili.service",
+        "ottili.bimbo",
+        "ottili.system",
+        "ottili.public"
+      ]
+    },
+    "decisionOutcome": { "enum": ["allow", "deny", "challenge", "approval_required"] },
+    "reasonCode": {
+      "description": "Closed and stable. `no_matching_rule` is the deny-by-default outcome and is deliberately distinct from `permission_missing`: the first says nothing decided, the second says something decided no.",
+      "enum": [
+        "allowed",
+        "no_matching_rule",
+        "permission_missing",
+        "entitlement_missing",
+        "product_not_granted",
+        "membership_inactive",
+        "company_scope_mismatch",
+        "resource_company_mismatch",
+        "operator_context_required",
+        "operator_context_expired",
+        "operator_scope_exceeded",
+        "assurance_insufficient",
+        "step_up_required",
+        "approval_required",
+        "delegation_expired",
+        "delegation_scope_exceeded",
+        "actor_chain_incoherent",
+        "service_domain_mismatch",
+        "service_scope_missing",
+        "audience_mismatch",
+        "unknown_action",
+        "unknown_resource_type",
+        "unknown_policy_revision",
+        "namespace_not_owned",
+        "rate_limited",
+        "anonymous_not_permitted"
+      ]
+    },
+    "actorInput": {
+      "description": "The decision's actor. Exactly one principal and one effective actor; the delegation scope is what the chain actually carries, not what the delegate wishes it carried.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "principal_id",
+        "effective_id",
+        "actor_type",
+        "audience",
+        "delegation_scope",
+        "assurance_level"
+      ],
+      "properties": {
+        "principal_id": { "$ref": "#/$defs/canonicalId" },
+        "effective_id": { "$ref": "#/$defs/canonicalId" },
+        "actor_type": { "$ref": "#/$defs/actorType" },
+        "audience": { "$ref": "#/$defs/audience" },
+        "delegation_scope": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "assurance_level": { "type": "integer", "minimum": 0, "maximum": 3 }
+      }
+    },
+    "resourceInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resource_type", "resource_id", "resource_company_id"],
+      "properties": {
+        "resource_type": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "resource_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+        "resource_company_id": {
+          "description": "The company the resource belongs to. When it differs from the request company the decision is `resource_company_mismatch`, whatever the actor's roles say.",
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        }
+      }
+    },
+    "environmentInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "device_trust", "network_class"],
+      "properties": {
+        "environment": { "enum": ["development", "staging", "production"] },
+        "device_trust": { "enum": ["unknown", "recognised", "managed"] },
+        "network_class": { "enum": ["public", "corporate", "internal"] }
+      }
+    },
+    "cacheKeyInput": {
+      "description": "Every dimension a decision may depend on. The cache key is the canonical digest of this object and nothing else, so adding a dimension to the policy engine without adding it here is a contract change that the generation gate catches. `tests` mutate each field in turn and assert the key moves.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_revision",
+        "action",
+        "principal_id",
+        "effective_id",
+        "actor_type",
+        "audience",
+        "delegation_scope",
+        "assurance_level",
+        "company_id",
+        "product_id",
+        "resource_type",
+        "resource_id",
+        "resource_company_id",
+        "environment",
+        "device_trust",
+        "network_class",
+        "operator_context_id",
+        "service_token_id",
+        "entitlement_revision",
+        "membership_revision"
+      ],
+      "properties": {
+        "policy_revision": { "$ref": "#/$defs/policyRevisionId" },
+        "action": { "$ref": "#/$defs/actionId" },
+        "principal_id": { "$ref": "#/$defs/canonicalId" },
+        "effective_id": { "$ref": "#/$defs/canonicalId" },
+        "actor_type": { "$ref": "#/$defs/actorType" },
+        "audience": { "$ref": "#/$defs/audience" },
+        "delegation_scope": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string" }
+        },
+        "assurance_level": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "company_id": { "type": ["string", "null"] },
+        "product_id": { "type": ["string", "null"] },
+        "resource_type": { "type": "string" },
+        "resource_id": { "type": ["string", "null"] },
+        "resource_company_id": { "type": ["string", "null"] },
+        "environment": { "enum": ["development", "staging", "production"] },
+        "device_trust": { "enum": ["unknown", "recognised", "managed"] },
+        "network_class": { "enum": ["public", "corporate", "internal"] },
+        "operator_context_id": { "type": ["string", "null"] },
+        "service_token_id": { "type": ["string", "null"] },
+        "entitlement_revision": { "type": ["string", "null"] },
+        "membership_revision": { "type": ["string", "null"] }
+      }
+    },
+    "decisionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision_id",
+        "action",
+        "actor",
+        "company_id",
+        "product_id",
+        "resource",
+        "environment",
+        "operator_context_id",
+        "service_token_id",
+        "requested_at"
+      ],
+      "properties": {
+        "decision_id": { "$ref": "#/$defs/canonicalId" },
+        "action": { "$ref": "#/$defs/actionId" },
+        "actor": { "$ref": "#/$defs/actorInput" },
+        "company_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "product_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+        },
+        "resource": { "$ref": "#/$defs/resourceInput" },
+        "environment": { "$ref": "#/$defs/environmentInput" },
+        "operator_context_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "service_token_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "requested_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "obligation": {
+      "description": "What the caller must do for an `allow` to remain valid, or must satisfy to convert a `challenge` into one. An obligation the caller does not understand is a denial, not a warning.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "required_assurance", "audit_required", "expires_in_seconds"],
+      "properties": {
+        "type": {
+          "enum": [
+            "step_up",
+            "approval",
+            "audit_record",
+            "operator_context",
+            "rate_limit",
+            "redact_fields",
+            "require_budget",
+            "four_eyes"
+          ]
+        },
+        "required_assurance": { "type": ["integer", "null"], "minimum": 0, "maximum": 3 },
+        "audit_required": { "type": "boolean" },
+        "expires_in_seconds": { "type": ["integer", "null"], "minimum": 1, "maximum": 3600 },
+        "fields": {
+          "description": "redact_fields only: field names the caller must strip before delivery. Unknown or ununderstood obligation => deny the read (fail closed).",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "maxItems": 64
+        },
+        "amount_minor": {
+          "description": "require_budget only: minor-unit amount the caller must hold as a reservation before executing; integer money only, never float.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "description": "require_budget only: ISO-4217 currency of amount_minor.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        }
+      }
+    },
+    "decisionResponse": {
+      "description": "`ttl_seconds` is 0 for anything that must be re-decided at execution time (chapter 28: sensitive actions require fresh evaluation). `cache_key` is present even when the ttl is 0, so a caller that caches anyway is still caching against the full dimension set.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision_id",
+        "decision",
+        "reason_code",
+        "policy_revision",
+        "obligations",
+        "ttl_seconds",
+        "cache_key",
+        "decided_at"
+      ],
+      "properties": {
+        "decision_id": { "$ref": "#/$defs/canonicalId" },
+        "decision": { "$ref": "#/$defs/decisionOutcome" },
+        "reason_code": { "$ref": "#/$defs/reasonCode" },
+        "policy_revision": { "$ref": "#/$defs/policyRevisionId" },
+        "obligations": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/obligation" }
+        },
+        "ttl_seconds": { "type": "integer", "minimum": 0, "maximum": 300 },
+        "cache_key": { "$ref": "#/$defs/digest" },
+        "decided_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "policyRule": {
+      "description": "One rule of a ruleset. `namespace` must be owned by the ruleset's owner: Platform cannot invent a product right, and a product cannot write a rule in the Platform namespace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "effect",
+        "required_roles",
+        "required_entitlements",
+        "required_assurance",
+        "allows_operator_context",
+        "allows_service_audience",
+        "ttl_seconds"
+      ],
+      "properties": {
+        "action": { "$ref": "#/$defs/actionId" },
+        "effect": { "enum": ["allow", "deny", "challenge", "approval_required"] },
+        "required_roles": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "enum": ["owner", "company_admin", "employee", "viewer"] }
+        },
+        "required_entitlements": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "required_assurance": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "allows_operator_context": { "type": "boolean" },
+        "allows_service_audience": { "type": "boolean" },
+        "ttl_seconds": { "type": "integer", "minimum": 0, "maximum": 300 }
+      }
+    },
+    "policyRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision_id",
+        "namespace",
+        "owner",
+        "ruleset_digest",
+        "rule_count",
+        "published_at",
+        "published_by"
+      ],
+      "properties": {
+        "revision_id": { "$ref": "#/$defs/policyRevisionId" },
+        "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "owner": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$" },
+        "ruleset_digest": { "$ref": "#/$defs/digest" },
+        "rule_count": { "type": "integer", "minimum": 0 },
+        "published_at": { "type": "string", "format": "date-time" },
+        "published_by": { "$ref": "#/$defs/canonicalId" }
+      }
+    }
+  }
+}

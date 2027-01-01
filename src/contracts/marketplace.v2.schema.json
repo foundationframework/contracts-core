@@ -1,0 +1,488 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/marketplace/v2",
+  "title": "Ottili Marketplace — publishers, agreements, listings, review, staged rollout, refunds and advisories",
+  "description": "Blueprint chapters 23, 24 and 82, and the Marketplace column of the legal governance model. This promotes `contract://platform/registry/v2` from an owner-hosted surface to a canonical schema. Marketplace owns discovery, commercial metadata and lifecycle orchestration and executes no app code; the runtime that does is `contract://platform/extensions-package/v2`, and the two states cannot forge each other because neither service can write the other's table. Two boundaries are drawn in the schema rather than in prose. A refund record carries a `billing_receipt_digest` and no amount, no currency and no ledger reference a caller could move: after approval the canonical `services/billing` refund action is what books money, and Marketplace only records the digest of the receipt it got back. And a listing version binds nine legal facts — terms, privacy, subprocessors, permissions, data use, egress, retention, regions and support — by exact document digest, so a listing cannot be published against a document that was edited after review.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "listing_version"],
+  "properties": {
+    "schema_version": { "const": "ottili.marketplace/v2" },
+    "listing_version": { "$ref": "#/$defs/listingVersion" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "publisherId": { "type": "string", "pattern": "^pub_[a-z0-9][a-z0-9_-]{2,62}$" },
+    "appId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "permission": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+    "httpsUrl": { "type": "string", "pattern": "^https://", "maxLength": 2048 },
+    "region": { "type": "string", "pattern": "^[a-z]{2}(-[a-z0-9]+)*$|^global$" },
+
+    "publisher": {
+      "description": "A distributing party. `trader_status` is present because the DSA classification in the legal model turns on it and 'unknown' is a real answer that must not be silently read as 'not a trader'.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publisher_id",
+        "legal_name",
+        "state",
+        "support_owner",
+        "trader_status",
+        "created_at"
+      ],
+      "properties": {
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "legal_name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "state": { "enum": ["registered", "verified", "suspended", "terminated"] },
+        "support_owner": { "$ref": "#/$defs/supportOwner" },
+        "trader_status": { "enum": ["trader", "non_trader", "unknown"] },
+        "developer_account_id": { "type": ["string", "null"] },
+        "suspended_reason": { "type": ["string", "null"], "maxLength": 256 },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "supportOwner": {
+      "description": "Who a customer reaches when the app misbehaves. A contact URL and a stated response target, because 'support: the publisher' is not a support commitment.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner", "contact_url", "response_target_hours"],
+      "properties": {
+        "owner": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contact_url": { "$ref": "#/$defs/httpsUrl" },
+        "response_target_hours": { "type": "integer", "minimum": 1, "maximum": 720 }
+      }
+    },
+
+    "agreementAcceptance": {
+      "description": "A publisher's acceptance of an exact document version. The digest is the authority, not the version string: a new mandatory digest invalidates every submission authority derived from the old one until it is accepted again, which is what `submissionAuthority` computes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acceptance_id",
+        "publisher_id",
+        "document_id",
+        "document_version",
+        "document_digest",
+        "actor",
+        "authority",
+        "policy_revision",
+        "accepted_at"
+      ],
+      "properties": {
+        "acceptance_id": { "$ref": "#/$defs/id" },
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "document_id": {
+          "enum": ["publisher_agreement", "developer_terms", "app_end_user_terms_template"]
+        },
+        "document_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "document_digest": { "$ref": "#/$defs/digest" },
+        "actor": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authority": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "policy_revision": { "$ref": "#/$defs/revision" },
+        "accepted_at": { "$ref": "#/$defs/timestamp" },
+        "superseded_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "listingState": {
+      "description": "The Marketplace record's own lifecycle. It is separate from the installation lifecycle by design: unpublishing a listing stops new installs and changes nothing about an install that already ran.",
+      "enum": ["draft", "in_review", "approved", "published", "unpublished", "removed"]
+    },
+
+    "listing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["listing_id", "app_id", "publisher_id", "state", "created_at", "revision"],
+      "properties": {
+        "listing_id": { "$ref": "#/$defs/id" },
+        "app_id": { "$ref": "#/$defs/appId" },
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "state": { "$ref": "#/$defs/listingState" },
+        "published_version": { "type": ["string", "null"] },
+        "removed_reason": { "type": ["string", "null"], "maxLength": 256 },
+        "revision": { "$ref": "#/$defs/revision" },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "listingVersion": {
+      "description": "One immutable published shape of a listing. Every legal fact is bound by digest and every one of them is required: a listing that could omit its retention statement would be a listing whose disclosure bundle is a matter of which fields somebody remembered to fill in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "listing_version_id",
+        "listing_id",
+        "app_id",
+        "app_version",
+        "publisher_id",
+        "state",
+        "manifest_digest",
+        "bundle_digest",
+        "disclosure",
+        "commercial",
+        "compatibility",
+        "created_at"
+      ],
+      "properties": {
+        "listing_version_id": { "$ref": "#/$defs/id" },
+        "listing_id": { "$ref": "#/$defs/id" },
+        "app_id": { "$ref": "#/$defs/appId" },
+        "app_version": { "$ref": "#/$defs/semver" },
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "state": { "$ref": "#/$defs/listingState" },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "bundle_digest": { "$ref": "#/$defs/digest" },
+        "disclosure": { "$ref": "#/$defs/disclosureBundle" },
+        "commercial": { "$ref": "#/$defs/commercialMetadata" },
+        "compatibility": { "$ref": "#/$defs/compatibilityDeclaration" },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "disclosureBundle": {
+      "description": "The nine facts chapter 24 requires a listing to link, plus the digest that binds them together. `legal_records` names the Legal Registry records the display is allowed to render; a document that is not a released registry record cannot be shown, which is why the reference is an id and not a URL somebody typed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "terms",
+        "privacy",
+        "subprocessors",
+        "permissions",
+        "data_use",
+        "egress",
+        "retention",
+        "regions",
+        "support",
+        "digest"
+      ],
+      "properties": {
+        "terms": { "$ref": "#/$defs/legalDocumentRef" },
+        "privacy": { "$ref": "#/$defs/legalDocumentRef" },
+        "subprocessors": {
+          "type": "array",
+          "minItems": 0,
+          "items": { "$ref": "#/$defs/subprocessor" }
+        },
+        "permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        },
+        "data_use": { "$ref": "#/$defs/dataUse" },
+        "egress": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^https://", "maxLength": 512 }
+        },
+        "retention": {
+          "enum": [
+            "delete_immediately",
+            "delete_after_30d",
+            "delete_after_90d",
+            "retain_legal_hold"
+          ]
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/region" }
+        },
+        "support": { "$ref": "#/$defs/supportOwner" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+
+    "legalDocumentRef": {
+      "description": "A released Legal Registry record, bound by id, version and digest. `registry_record_id` is what the display gate checks: only a released record may be rendered to a company admin.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry_record_id", "version", "digest", "url"],
+      "properties": {
+        "registry_record_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "url": { "$ref": "#/$defs/httpsUrl" }
+      }
+    },
+
+    "subprocessor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "purpose", "region", "role"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "region": { "$ref": "#/$defs/region" },
+        "role": { "enum": ["processor", "subprocessor", "independent_controller"] }
+      }
+    },
+
+    "dataUse": {
+      "description": "What the publisher does with what it reads. `ai_training` is its own boolean rather than a purpose string because it is a high-risk gate: a manifest that declares it needs manual review evidence and an explicit admin disclosure, and a free-text purpose could not be gated.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["purposes", "classes", "reuse", "ai_training"],
+      "properties": {
+        "purposes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 160 }
+        },
+        "classes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+        },
+        "reuse": { "enum": ["none", "aggregated_statistics", "publisher_product_improvement"] },
+        "ai_training": { "type": "boolean" }
+      }
+    },
+
+    "commercialMetadata": {
+      "description": "Chapter 24's licence and billing column. Prices are integer minor units, the way `contract://platform/billing/v2` states them; there is no floating-point money anywhere in this system.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "currency", "entitlement_key"],
+      "properties": {
+        "model": { "enum": ["free", "one_time", "subscription", "usage_based"] },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "price_minor": { "type": ["integer", "null"], "minimum": 0 },
+        "billing_period": { "type": ["string", "null"], "enum": ["month", "year", null] },
+        "entitlement_key": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "refund_policy_id": { "type": ["string", "null"], "maxLength": 128 }
+      }
+    },
+
+    "compatibilityDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "foundation"],
+      "properties": {
+        "platform": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "foundation": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "products": {
+          "type": ["object", "null"],
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" }
+        },
+        "modules": {
+          "type": ["object", "null"],
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" }
+        }
+      }
+    },
+
+    "reviewCheck": {
+      "description": "One automated or manual check with its evidence. A manual check with no `evidence` is not a passed check: `reviewVerdict` refuses it, which is what stops a high-risk permission from being waved through by a reviewer clicking approve.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check_id", "mode", "outcome"],
+      "properties": {
+        "check_id": { "type": "string", "minLength": 1, "maxLength": 96 },
+        "mode": { "enum": ["automated", "manual"] },
+        "outcome": { "enum": ["pass", "fail", "not_applicable", "blocked"] },
+        "risk_gate": { "type": ["string", "null"], "maxLength": 64 },
+        "evidence": { "type": ["string", "null"], "maxLength": 1024 },
+        "reviewer": { "type": ["string", "null"], "maxLength": 128 },
+        "at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "reviewRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["review_id", "listing_version_id", "stage", "decision", "checks", "opened_at"],
+      "properties": {
+        "review_id": { "$ref": "#/$defs/id" },
+        "listing_version_id": { "$ref": "#/$defs/id" },
+        "stage": { "enum": ["automated", "human"] },
+        "decision": { "enum": ["pending", "approved", "rejected", "changes_requested"] },
+        "checks": { "type": "array", "items": { "$ref": "#/$defs/reviewCheck" } },
+        "reviewer": { "type": ["string", "null"], "maxLength": 128 },
+        "rationale": { "type": ["string", "null"], "maxLength": 2048 },
+        "opened_at": { "$ref": "#/$defs/timestamp" },
+        "decided_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "rolloutCohort": {
+      "description": "Staged rollout. A cohort is an explicit company list or a percentage of a stable hash — never 'the next N companies', which is an ordering nobody can reproduce after the fact.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cohort_id", "listing_version_id", "mode", "state"],
+      "properties": {
+        "cohort_id": { "$ref": "#/$defs/id" },
+        "listing_version_id": { "$ref": "#/$defs/id" },
+        "mode": { "enum": ["explicit", "percentage"] },
+        "company_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "percent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "state": { "enum": ["open", "paused", "closed"] }
+      }
+    },
+
+    "refundState": {
+      "description": "The refund lifecycle, exactly as the milestone states it. `refund_failed` returns to `refund_processing` because a provider timeout is retryable; it never returns to `refund_approved`, which would let a second approval produce a second refund.",
+      "enum": [
+        "refund_requested",
+        "refund_review",
+        "refund_approved",
+        "refund_rejected",
+        "refund_processing",
+        "refunded",
+        "refund_failed"
+      ]
+    },
+
+    "refundRequest": {
+      "description": "Marketplace's half of a refund. There is no amount and no currency here: after approval the canonical `services/billing` refund action books the money and returns a receipt, and this record holds that receipt's digest. A Marketplace that could state an amount would be a second opinion about a ledger it does not own.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "refund_id",
+        "company_id",
+        "listing_id",
+        "listing_version_id",
+        "order_id",
+        "entitlement_key",
+        "reason_code",
+        "state",
+        "policy_id",
+        "requested_by",
+        "revision",
+        "requested_at"
+      ],
+      "properties": {
+        "refund_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "listing_id": { "$ref": "#/$defs/id" },
+        "listing_version_id": { "$ref": "#/$defs/id" },
+        "order_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entitlement_key": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "reason_code": {
+          "enum": [
+            "not_as_described",
+            "duplicate_purchase",
+            "technical_failure",
+            "unauthorized_purchase",
+            "publisher_goodwill",
+            "regulatory_withdrawal"
+          ]
+        },
+        "state": { "$ref": "#/$defs/refundState" },
+        "policy_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requested_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewed_by": { "type": ["string", "null"], "maxLength": 128 },
+        "rejection_reason": { "type": ["string", "null"], "maxLength": 512 },
+        "billing_refund_id": { "type": ["string", "null"] },
+        "billing_receipt_digest": { "type": ["string", "null"] },
+        "failure_reason": { "type": ["string", "null"], "maxLength": 256 },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "revision": { "$ref": "#/$defs/revision" },
+        "requested_at": { "$ref": "#/$defs/timestamp" },
+        "settled_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "advisory": {
+      "description": "A vulnerability record against exact artefacts. `affected_digests` is the binding that matters: naming a version range would leave the question of which bytes were actually installed to whoever reads the notification.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "advisory_id",
+        "publisher_id",
+        "app_id",
+        "severity",
+        "affected_versions",
+        "affected_digests",
+        "remediation",
+        "deadline_at",
+        "suspension_policy",
+        "digest",
+        "published_at"
+      ],
+      "properties": {
+        "advisory_id": { "$ref": "#/$defs/id" },
+        "cve_id": { "type": ["string", "null"], "pattern": "^CVE-[0-9]{4}-[0-9]{4,}$" },
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "app_id": { "$ref": "#/$defs/appId" },
+        "severity": { "enum": ["low", "medium", "high", "critical"] },
+        "affected_versions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/semver" }
+        },
+        "affected_digests": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/digest" }
+        },
+        "remediation": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "fixed_version": { "type": ["string", "null"] },
+        "deadline_at": { "$ref": "#/$defs/timestamp" },
+        "suspension_policy": {
+          "enum": ["none", "disable_on_deadline", "emergency_suspend_immediately"]
+        },
+        "digest": { "$ref": "#/$defs/digest" },
+        "published_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "notificationState": {
+      "description": "`unknown` is not a member here: a notification either left or it did not, and the transport reports which. It is a distribution problem, not a money movement, so there is no third answer.",
+      "enum": ["pending", "delivered", "acknowledged", "escalated", "dead_letter"]
+    },
+
+    "advisoryNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "notification_id",
+        "advisory_id",
+        "company_id",
+        "installation_id",
+        "locale",
+        "state",
+        "attempts",
+        "dedupe_key",
+        "created_at"
+      ],
+      "properties": {
+        "notification_id": { "$ref": "#/$defs/id" },
+        "advisory_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "installation_id": { "$ref": "#/$defs/id" },
+        "locale": { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+        "state": { "$ref": "#/$defs/notificationState" },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "dedupe_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "acknowledged_by": { "type": ["string", "null"], "maxLength": 128 },
+        "acknowledged_at": { "type": ["string", "null"], "format": "date-time" },
+        "escalated_at": { "type": ["string", "null"], "format": "date-time" },
+        "action_taken": {
+          "type": ["string", "null"],
+          "enum": ["updated", "disabled", "emergency_suspended", null]
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    }
+  }
+}

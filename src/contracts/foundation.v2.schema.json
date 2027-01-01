@@ -1,0 +1,980 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation/v2",
+  "title": "Ottili Foundation bootstrap read model, preferences wire format and realtime binding",
+  "description": "Blueprint chapters 25 to 28 and workstreams D1/F. One authenticated, company-scoped read model, aggregated read-only from the Registry, Auth, Company, Policy and Settings authorities. Every field is server-derived: nothing in this shape may be reconstructed from local storage, a query parameter or a client-writable cookie, and no consumer may treat `permissions` or `entitlements` as anything but a rendering hint over a backend decision that is taken again at execution time. The preference block is the explicit wire format. `O@5af72b13:packages/foundation/runtime/src/client.ts` mapped it with `String(wire.locale ?? \"en\")` and `Number(wire.ui_scale ?? 100)` and returned `(payload as { data: T }).data` without validating anything, so a truncated or wrong 2xx body became a well-formed object carrying invented values; here every member is required and constrained, and a payload that does not satisfy this schema is a contract violation rather than a set of defaults. `revision` keys every cache and every realtime resume, so a consumer holding one revision that receives another knows exactly what it must refetch.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "revision",
+    "generated_at",
+    "session",
+    "actor",
+    "company",
+    "product",
+    "permissions",
+    "entitlements",
+    "customization",
+    "navigation",
+    "actions",
+    "capabilities",
+    "preferences",
+    "manifests",
+    "services",
+    "realtime",
+    "search_projections",
+    "notification_templates"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.foundation.bootstrap/v2"
+    },
+    "revision": {
+      "$ref": "#/$defs/revision"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "session": {
+      "$ref": "#/$defs/sessionContext"
+    },
+    "actor": {
+      "$ref": "#/$defs/actorContext"
+    },
+    "company": {
+      "$ref": "#/$defs/companyContext"
+    },
+    "product": {
+      "$ref": "#/$defs/productGrantContext"
+    },
+    "permissions": {
+      "$ref": "#/$defs/permissionSnapshot"
+    },
+    "entitlements": {
+      "$ref": "#/$defs/entitlementSnapshot"
+    },
+    "customization": {
+      "$ref": "#/$defs/effectiveCustomization"
+    },
+    "navigation": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/navigationItem"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/actionSummary"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/capabilityAvailability"
+      }
+    },
+    "preferences": {
+      "$ref": "#/$defs/preferenceSnapshot"
+    },
+    "manifests": {
+      "$ref": "#/$defs/manifestRevisions"
+    },
+    "services": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/serviceHealth"
+      }
+    },
+    "realtime": {
+      "$ref": "#/$defs/realtimeBinding"
+    },
+    "search_projections": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/searchProjectionRegistration"
+      }
+    },
+    "notification_templates": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/notificationTemplateSummary"
+      }
+    }
+  },
+  "$defs": {
+    "canonicalId": {
+      "description": "Canonical Ottili identifier, identical to the identity contract's grammar.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": {
+      "description": "An immutable revision identifier. Crockford base32 excludes I, L, O and U, so a revision cannot be mistyped into a different existing one.",
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "dottedId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+    },
+    "messageKey": {
+      "description": "A catalogue key, never a literal. Chapter 57: no visible product string lives outside a message catalogue.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$",
+      "maxLength": 200
+    },
+    "relativeRoute": {
+      "description": "A route inside the product, always relative. An absolute URL here would let the read model retarget a consumer at a foreign origin.",
+      "type": "string",
+      "pattern": "^/[A-Za-z0-9._~/-]*$",
+      "maxLength": 512
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+$",
+      "maxLength": 2048
+    },
+    "reasonCode": {
+      "description": "The closed Foundation reason vocabulary. A consumer switches on these; an unknown code is itself a contract violation, which is why the set is an enum rather than a free string.",
+      "enum": [
+        "contract_violation",
+        "contract_version_unknown",
+        "revision_stale",
+        "revision_inconsistent",
+        "company_scope_mismatch",
+        "product_scope_mismatch",
+        "actor_scope_mismatch",
+        "session_generation_stale",
+        "session_terminated",
+        "reauthentication_required",
+        "step_up_required",
+        "permission_missing",
+        "entitlement_missing",
+        "product_not_granted",
+        "registry_unavailable",
+        "policy_unavailable",
+        "settings_unavailable",
+        "dependency_degraded",
+        "rate_limited",
+        "snapshot_expired",
+        "snapshot_foreign",
+        "snapshot_key_unknown",
+        "snapshot_key_revoked",
+        "snapshot_signature_invalid",
+        "snapshot_payload_forbidden",
+        "stream_resume_unavailable",
+        "stream_retention_gap"
+      ]
+    },
+    "sessionContext": {
+      "description": "The session as the client is allowed to see it. There is no token member of any kind: the browser session is a host-scoped http-only cookie the client cannot read, and a read model carrying a bearer token would put one into every cache that ever stored a bootstrap response. `generation` and `scope_epoch` are the two numbers a consumer needs in order to know whether the response it holds is still the one the server would give it now.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "generation",
+        "scope_epoch",
+        "expires_at",
+        "assurance_level",
+        "reauthentication_required"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scope_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "assurance_level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "reauthentication_required": {
+          "type": "boolean"
+        }
+      }
+    },
+    "actorContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject_id",
+        "actor_type",
+        "display_name"
+      ],
+      "properties": {
+        "subject_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "actor_type": {
+          "enum": [
+            "user",
+            "service",
+            "operator"
+          ]
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "avatar_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        },
+        "operator_context_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        }
+      }
+    },
+    "companyContext": {
+      "description": "Chapter 27: the canonical immutable company id is authority and the slug is routing metadata. Both are present because a consumer needs the slug to build a URL, and both are server-derived because a client-supplied company is never trusted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "slug",
+        "display_name",
+        "context_revision",
+        "membership_role"
+      ],
+      "properties": {
+        "company_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,62})?$"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "context_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "membership_role": {
+          "description": "The actor's role in this company, from the canonical company role vocabulary. The same four names `company.v2` uses and `@ottili/identity/roles` ranks — not a Foundation spelling of them. A read model that renamed the roles it reports would be a second role vocabulary, and the first thing that happens to a second vocabulary is that a mapping between the two is written somewhere and gets one case wrong.",
+          "$ref": "#/$defs/companyRoleName"
+        }
+      }
+    },
+    "productGrantContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product_id",
+        "grant_state",
+        "manifest_revision"
+      ],
+      "properties": {
+        "product_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "grant_state": {
+          "enum": [
+            "active",
+            "locked",
+            "suspended"
+          ]
+        },
+        "manifest_revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "permissionSnapshot": {
+      "description": "A rendering hint with a revision attached, never an authority. Chapter 28: the server decides at execution time and a sensitive action is evaluated again then. The revision is here so a stale snapshot is detectable rather than merely old.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_revision",
+        "granted"
+      ],
+      "properties": {
+        "policy_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "granted": {
+          "type": "array",
+          "maxItems": 2048,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dottedId"
+          }
+        }
+      }
+    },
+    "entitlementLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit_id",
+        "value"
+      ],
+      "properties": {
+        "limit_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "entitlementSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "snapshot_revision",
+        "products",
+        "capabilities",
+        "limits"
+      ],
+      "properties": {
+        "snapshot_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "products": {
+          "type": "array",
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dottedId"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 512,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dottedId"
+          }
+        },
+        "limits": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/entitlementLimit"
+          }
+        }
+      }
+    },
+    "effectiveCustomization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "theme_id",
+        "density",
+        "logo_url"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "theme_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "comfortable",
+            "spacious"
+          ]
+        },
+        "logo_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        }
+      }
+    },
+    "navigationItem": {
+      "description": "One navigation entry. `route` is relative, and `required_permissions` is present so a consumer can hide what it may not open — hiding is presentation, not authorization, and the backend refuses the route independently.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label_key",
+        "route",
+        "order",
+        "required_permissions"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "label_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "route": {
+          "$ref": "#/$defs/relativeRoute"
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "required_permissions": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dottedId"
+          }
+        },
+        "required_entitlements": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/dottedId"
+          }
+        },
+        "children": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/navigationItem"
+          }
+        }
+      }
+    },
+    "actionSummary": {
+      "description": "What the shell needs to render an action entry, and nothing more. The input schema, the effects and the approval policy stay in the owning Action catalogue; duplicating them here would make Foundation a second action authority.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_id",
+        "label_key",
+        "available",
+        "requires_step_up"
+      ],
+      "properties": {
+        "action_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "label_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "requires_step_up": {
+          "type": "boolean"
+        },
+        "unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "permission_missing",
+            "entitlement_missing",
+            "product_not_granted",
+            "dependency_degraded",
+            null
+          ]
+        }
+      }
+    },
+    "capabilityAvailability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability_id",
+        "available"
+      ],
+      "properties": {
+        "capability_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "degraded_strategy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "hide_surface",
+            "reduce_surface",
+            "poll",
+            "fallback_surface",
+            "read_only",
+            null
+          ]
+        }
+      }
+    },
+    "preferenceSnapshot": {
+      "description": "The preferences wire format, in full. Every member is required: a partial 2xx is a contract violation, not a set of defaults. `ui_scale` is an integer percentage with a real range because the v1 client accepted `Number(undefined)` and produced NaN, and `locale` and `timezone` are pattern-constrained because the v1 client accepted any string the server happened to send.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "locale",
+        "timezone",
+        "currency",
+        "theme",
+        "density",
+        "reduced_motion",
+        "high_contrast",
+        "ui_scale",
+        "screen_reader_optimized"
+      ],
+      "properties": {
+        "locale": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+        },
+        "timezone": {
+          "type": "string",
+          "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2}$"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark",
+            "system"
+          ]
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "comfortable",
+            "spacious"
+          ]
+        },
+        "reduced_motion": {
+          "type": "boolean"
+        },
+        "high_contrast": {
+          "type": "boolean"
+        },
+        "ui_scale": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 200
+        },
+        "screen_reader_optimized": {
+          "type": "boolean"
+        }
+      }
+    },
+    "preferencesPatch": {
+      "description": "A preferences write. Every member is optional because a patch names only what changes, but each present member is constrained exactly as the snapshot constrains it, so a write cannot introduce a value a read would then reject. The write belongs to the settings authority; this contract describes the body, not who applies it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "locale": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+        },
+        "timezone": {
+          "type": "string",
+          "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2}$"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark",
+            "system"
+          ]
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "comfortable",
+            "spacious"
+          ]
+        },
+        "reduced_motion": {
+          "type": "boolean"
+        },
+        "high_contrast": {
+          "type": "boolean"
+        },
+        "ui_scale": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 200
+        },
+        "screen_reader_optimized": {
+          "type": "boolean"
+        }
+      }
+    },
+    "manifestRevisions": {
+      "description": "The revisions of everything the client caches separately. A changed revision is the only sanctioned reason to refetch one of these, which is what removes the client-side timer the v1 shell used.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "navigation",
+        "commands",
+        "settings",
+        "translations",
+        "customization"
+      ],
+      "properties": {
+        "navigation": {
+          "$ref": "#/$defs/revision"
+        },
+        "commands": {
+          "$ref": "#/$defs/revision"
+        },
+        "settings": {
+          "$ref": "#/$defs/revision"
+        },
+        "translations": {
+          "$ref": "#/$defs/revision"
+        },
+        "customization": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "serviceHealth": {
+      "description": "Chapter 36: a dependency failing must not take the product with it, so the read model reports which dependencies are degraded and the client renders the affected surface accordingly. A degraded dependency never widens what the actor may do.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service_id",
+        "state"
+      ],
+      "properties": {
+        "service_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "state": {
+          "enum": [
+            "healthy",
+            "degraded",
+            "unavailable"
+          ]
+        },
+        "message_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    },
+    "realtimeBinding": {
+      "description": "Where the client resumes the event stream, and under which scope. The endpoint is a relative path: an absolute one would let a read model point a consumer's credentialed stream at another origin. `scope_epoch` binds the stream to the company scope that produced it, so a stream opened before a company switch cannot be resumed after one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "endpoint",
+        "company_id",
+        "product_id",
+        "scope_epoch",
+        "retention_seconds"
+      ],
+      "properties": {
+        "endpoint": {
+          "$ref": "#/$defs/relativeRoute"
+        },
+        "company_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "product_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "scope_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "retention_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "resume_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        }
+      }
+    },
+    "streamEvent": {
+      "description": "One realtime frame. `event_id` is the resume cursor and `sequence` makes duplicate and out-of-order delivery decidable at the consumer rather than assumed away. The frame carries a revision and a subject reference, never the record: an event fans out to every subscriber and only a fetch rechecks permission, so a payload carrying the record would hand data to a surface that could not have fetched it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "event_id",
+        "sequence",
+        "event_type",
+        "company_id",
+        "product_id",
+        "scope_epoch",
+        "occurred_at",
+        "revision"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.foundation.stream-event/v2"
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "event_type": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "company_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "product_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "scope_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "subject_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        }
+      }
+    },
+    "streamResumeDecision": {
+      "description": "The server's answer to a resume attempt. `retention_gap` is a distinct outcome from `resumed`, because a stream that reconnects without resuming has a gap of unknown size, and a consumer that treats reconnection as being caught up is asserting something it cannot know.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "scope_epoch",
+        "next_sequence"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "resumed",
+            "retention_gap",
+            "scope_changed",
+            "unavailable"
+          ]
+        },
+        "scope_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "next_sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    },
+    "companyRoleName": {
+      "description": "Identical to `company.v2`'s role vocabulary.",
+      "enum": [
+        "owner",
+        "company_admin",
+        "employee",
+        "viewer"
+      ]
+    },
+    "searchProjectionRegistration": {
+      "description": "One search projection a registered product feeds. Derived from the manifest's `search_projections` block by the registry; the search lane owns the `projections` table this summary is read from. A projection is deployment-wide vocabulary, not tenant content, so the summary carries no company_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projection",
+        "product_id",
+        "owner",
+        "subject_type",
+        "policy_action",
+        "subject_id",
+        "revision"
+      ],
+      "properties": {
+        "projection": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "product_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "owner": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "subject_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "policy_action": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "subject_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "notificationTemplateSummary": {
+      "description": "One notification template a registered product owns. Derived from the manifest's `notification_templates` block by the registry; the notifications lane owns the `templates` table this summary is read from. A template is deployment-wide vocabulary, not tenant content, so the summary carries no company_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template_key",
+        "owner",
+        "product_id",
+        "subject_key",
+        "body_key",
+        "required_parameters",
+        "allowed_channels",
+        "default_priority",
+        "subject_id",
+        "revision"
+      ],
+      "properties": {
+        "template_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "owner": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "product_id": {
+          "$ref": "#/$defs/dottedId"
+        },
+        "subject_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "body_key": {
+          "$ref": "#/$defs/messageKey"
+        },
+        "required_parameters": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "allowed_channels": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "inbox",
+              "email",
+              "sms",
+              "push",
+              "webhook_product",
+              "chat"
+            ]
+          }
+        },
+        "default_priority": {
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "security"
+          ]
+        },
+        "subject_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    }
+  }
+}

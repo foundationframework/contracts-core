@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-degraded-navigation/v1",
+  "title": "Ottili signed degraded-navigation snapshot",
+  "description": "Blueprint chapter 25. A deliberately different and much narrower contract than the bootstrap read model, because it is the one Foundation artifact that survives on a device after the authority that produced it became unreachable. The payload is an allowlist, not a filter: it can express a product label, a static route, a navigation label key, a help or status link, the last release identifier and a banner message key, and it has no member in which a permission, an entitlement, an action, a token, an actor profile, a preference, a realtime endpoint or any resource data could be placed. `additionalProperties` is false at every level, so a field added by a future server is refused rather than carried. The binding names the actor by hash and the company and product by id, so a snapshot minted for one actor, company or product is arithmetically foreign to any other. `expires_at` is bounded to fifteen minutes after `issued_at` by the verifier, and an expired, foreign, unknown-key, revoked-key or unverifiable snapshot produces the normal unavailable state — never a permissive fallback.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "binding", "payload", "signature"],
+  "properties": {
+    "schema_version": { "const": "ottili.foundation.degraded-navigation/v1" },
+    "binding": { "$ref": "#/$defs/binding" },
+    "payload": { "$ref": "#/$defs/payload" },
+    "signature": { "$ref": "#/$defs/signature" }
+  },
+  "$defs": {
+    "canonicalId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "dottedId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+    },
+    "messageKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$",
+      "maxLength": 200
+    },
+    "keyId": {
+      "description": "Names the signing key. Rotation publishes a new id while the previous one stays in the verification set for an overlap window, so a snapshot minted seconds before a rotation still verifies and a snapshot minted with a retired key does not.",
+      "type": "string",
+      "pattern": "^fdn-[0-9]{4}-[0-9]{2}-[a-z0-9]{8}$"
+    },
+    "binding": {
+      "description": "The signed binding. `actor_subject_hash` rather than the subject id: the snapshot sits in device storage, and a stored file that names the person it belongs to is a worse artifact than one that can only be checked against a person you already have. The verifier recomputes the hash from the live session and compares.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor_subject_hash",
+        "company_id",
+        "product_id",
+        "issued_at",
+        "expires_at",
+        "key_id",
+        "registry_revision",
+        "payload_digest"
+      ],
+      "properties": {
+        "actor_subject_hash": { "$ref": "#/$defs/digest" },
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "product_id": { "$ref": "#/$defs/dottedId" },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "key_id": { "$ref": "#/$defs/keyId" },
+        "registry_revision": { "$ref": "#/$defs/revision" },
+        "payload_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "payload": {
+      "description": "Everything a shell may show while it has no authority to ask. Chapter 25 enumerates the permitted content and this object is that enumeration made structural.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product_label_key", "navigation", "banner_key", "release_id"],
+      "properties": {
+        "product_label_key": { "$ref": "#/$defs/messageKey" },
+        "product_icon": { "type": ["string", "null"], "maxLength": 64 },
+        "navigation": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/degradedNavigationEntry" }
+        },
+        "help_url": {
+          "type": ["string", "null"],
+          "pattern": "^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+$",
+          "maxLength": 2048
+        },
+        "status_url": {
+          "type": ["string", "null"],
+          "pattern": "^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+$",
+          "maxLength": 2048
+        },
+        "banner_key": { "$ref": "#/$defs/messageKey" },
+        "release_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "degradedNavigationEntry": {
+      "description": "A static route id and a label key. There is no `required_permissions` member on purpose: while the snapshot is active every permission-sensitive route is disabled anyway, and a permission list in an offline artifact is a permission list an attacker can read at leisure.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label_key", "route"],
+      "properties": {
+        "id": { "$ref": "#/$defs/dottedId" },
+        "label_key": { "$ref": "#/$defs/messageKey" },
+        "route": { "type": "string", "pattern": "^/[A-Za-z0-9._~/-]*$", "maxLength": 512 },
+        "icon": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "value"],
+      "properties": {
+        "algorithm": { "const": "hmac-sha256" },
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+      }
+    },
+    "verificationKey": {
+      "description": "One entry of the published verification set. `state` is what makes revocation expressible: a revoked key stays in the set so a snapshot signed with it is rejected for the stated reason instead of failing as an unknown key, which a client cannot distinguish from a rotation it has not yet seen.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "state", "not_before", "not_after"],
+      "properties": {
+        "key_id": { "$ref": "#/$defs/keyId" },
+        "state": { "enum": ["active", "verify_only", "revoked"] },
+        "not_before": { "type": "string", "format": "date-time" },
+        "not_after": { "type": "string", "format": "date-time" }
+      }
+    },
+    "verificationSet": {
+      "description": "The pinned trust root's published key set, with its own revision so a client can tell a set it has not refreshed from a set that genuinely has not changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "revision", "keys"],
+      "properties": {
+        "schema_version": { "const": "ottili.foundation.degraded-keys/v1" },
+        "revision": { "$ref": "#/$defs/revision" },
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/verificationKey" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,492 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/product-manifest/v2",
+  "title": "Ottili Product Manifest v2",
+  "description": "Blueprint chapter 19. Authored by a product, registered with Platform. It describes a product — never Auth or Console surfaces, which use the Platform Surface Manifest. Manifests are immutable by (product_id, product_version, module_id, module_version, digest).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "manifest_version",
+    "product_family_id",
+    "product_id",
+    "product_version",
+    "module_id",
+    "module_version",
+    "owner",
+    "host",
+    "display",
+    "routes",
+    "data_classes",
+    "compatibility",
+    "integrity"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.product/v2" },
+    "manifest_version": { "$ref": "#/$defs/semver" },
+    "product_family_id": { "$ref": "#/$defs/dottedId" },
+    "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9]*$", "description": "The vocabulary root this product owns: its search projections, notification templates, search providers and policy actions are named <namespace>.<local>. A manifest that declares none owns the root of its product_id, which is the Platform's deprecation window for manifests written before the field." },
+    "product_id": { "$ref": "#/$defs/dottedId" },
+    "product_version": { "$ref": "#/$defs/semver" },
+    "module_id": { "$ref": "#/$defs/dottedId" },
+    "module_version": { "$ref": "#/$defs/semver" },
+    "owner": { "$ref": "#/$defs/dottedId" },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["surface_id", "route_base"],
+      "properties": {
+        "surface_id": { "$ref": "#/$defs/dottedId" },
+        "route_base": { "$ref": "#/$defs/routeBase" }
+      }
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name_key", "accent_token"],
+      "properties": {
+        "name_key": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "accent_token": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "path", "required_permissions"],
+        "properties": {
+          "id": { "$ref": "#/$defs/dottedId" },
+          "path": { "$ref": "#/$defs/relativeRoute" },
+          "required_permissions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+          }
+        }
+      }
+    },
+    "capabilities": { "type": ["object", "null"] },
+    "actions": {
+      "description": "The product's Action catalogue (workstream J, chapter 33). `catalog_ref` names the contract the catalogue is published under and stays required, because a product's Actions are provider-owned contract surface and Platform never invents a contract id for them. `definitions` is the projection input: every declaration becomes a versioned, tenant- and product-scoped ActionDefinition in the same transaction that accepts the revision, and an Action a later revision no longer declares is deprecated rather than silently forgotten. A product that declares no `definitions` publishes no Actions through this manifest; the direct definition route exists for exactly that case. Absent `actions` and the product declares no catalogue at all.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["catalog_ref"],
+      "properties": {
+        "catalog_ref": { "$ref": "#/$defs/contractRef" },
+        "definitions": { "type": "array", "items": { "$ref": "#/$defs/productAction" } }
+      }
+    },
+    "data_classes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+    },
+    "events": {
+      "type": ["array", "null"],
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+\\.v[0-9]+$" }
+    },
+    "legal_profile": { "type": ["string", "null"], "maxLength": 128 },
+    "ai_profile": { "type": ["string", "null"], "maxLength": 128 },
+    "entitlements": {
+      "description": "HQ 29.3 names `entitlements`, `settings` and `health` among a product manifest's minimum metadata, and the three blocks below are the product-manifest half of what `contract://platform/app-manifest/v2` already carries for an App. HQ 29.3 is one sentence and both manifest kinds answer it, so the Platform would otherwise hold two vocabularies for the same three words. Every pattern, enum and shape below is therefore byte-for-byte the one `app-manifest.v2` publishes, repeated here for the reason that schema already states: the two documents are generated separately into the TypeScript and Python contract runtimes and neither validator can resolve a cross-document `$ref`; copying the pattern is the smaller risk than a reference nothing can check. A future single source for both is the contract owner's decision, recorded in `docs/lane-requests/contracts-core-1.md`. This block carries capability *ids* only \u2014 what the product needs, and what it hands a company \u2014 and nothing that decides their value: whether an id is actually granted stays `contract://platform/entitlements/v2`'s decision, and prices, plans and billing terms stay `contract://platform/marketplace/v2`'s. A product that could express a condition here (`unless`, `when`, a threshold) would be a second policy engine answering the same question as `contract://platform/policy/v2`, so the block has no room for one. Optional, for the same reason `legal_profile` and `capabilities` are: requiring the key would invalidate every manifest signed before the field existed, and a signature over bytes that no longer validate is a worse failure than a submission refused with a reason a publisher can act on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requires"],
+      "properties": {
+        "requires": {
+          "description": "Capability ids that must be granted in the company before the product may be used. An id nothing knows is refused at submission rather than installed as an entitlement the company never granted, which is the difference between a product discovering a missing entitlement and a company discovering a product that silently degraded. Unlike `provides`, this list is deliberately *not* restricted to the product's own namespace: consuming another domain's capability is what the block is for.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/capabilityId" }
+        },
+        "provides": {
+          "description": "Capability ids this product itself contributes to a company that uses it. Naming them is what makes the grant reviewable: a capability that appears only at runtime would be a product widening a company's authority without anything to consent to. Every id must sit in this product's own namespace, because `actions` are namespaced `<product_id>.<name>` by this contract and a manifest that hands out a capability in another product's namespace is squatting it in the one vocabulary it cannot version its way out of.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/capabilityId" }
+        }
+      }
+    },
+    "settings": {
+      "description": "HQ 29.3 names `settings` among a product manifest's minimum metadata, and chapter 34 makes Settings a Platform-owned surface rather than a product's private store \u2014 cross-product workflows call actions and events (chapter 22), never another product's configuration. Both halves below are therefore written in `contract://platform/settings/v2`'s *own* vocabulary, the same `key`, `value_type`, `writable_scopes`, `default_value` and `data_class` the settings service already understands, so a declaration here is the same record a company would write through the settings surface rather than a second kind of configuration that needs a second implementation. `writable_scopes` may only name scopes `contract://platform/settings/v2` actually has, for the same reason and in the same words as the App manifest. Optional for the same reason `entitlements` is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["declarations"],
+      "properties": {
+        "declarations": {
+          "description": "The settings this product declares, in the settings service's own declaration shape. A key must be namespaced by the declaring product's own `product_id`, which is what stops two products claiming one key \u2014 the collision is then a registration failure at submission rather than whichever product wrote last. The key namespace is the one rule this contract cannot state: it does not know the `product_id` the declaration arrives under, so the registry refuses an unnamespaced key rather than the schema guessing a prefix.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "title", "value_type", "default_value", "data_class"],
+            "properties": {
+              "key": { "$ref": "#/$defs/settingKey" },
+              "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "description": { "type": ["string", "null"], "maxLength": 1024 },
+              "value_type": { "$ref": "#/$defs/settingValueType" },
+              "options": {
+                "description": "The permitted values of an `enum` setting. Required when `value_type` is `enum` and refused otherwise, because an enumeration nobody can enumerate is a setting a company cannot be shown in a UI.",
+                "type": ["array", "null"],
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": ["boolean", "integer", "number", "string"] }
+              },
+              "default_value": {
+                "description": "Always present, even for a `secret_ref`, where it is null. A setting with no default has no answer when nothing has been set, and \"undefined\" reaching a caller is how a boolean becomes three-valued. A `secret_ref` that arrives with a value here is refused rather than published: a secret written into a manifest is a secret in every log that carries the manifest.",
+                "type": ["boolean", "integer", "number", "string", "null"]
+              },
+              "writable_scopes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/settingsScopeKind" }
+              },
+              "data_class": { "$ref": "#/$defs/settingDataClass" },
+              "requires_approval": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "health": {
+      "description": "HQ 29.3 names `health` among a product manifest's minimum metadata. It is a probe declaration and nothing else: chapter 39 requires customer-visible status to derive from measured service objectives and release evidence rather than static product metadata, so a manifest may say *where* the host measures and may never state what the answer is. There is deliberately no status, no severity and no `healthy` flag \u2014 a product that could assert its own health would make a declaration a second authority over the measurement the host already owns. `additionalProperties: false` is therefore the rule and not a courtesy: a field a publisher invents here (`status`, `healthy`, `degraded`) is a field nobody reads, and the cost of silently ignoring it is a monitoring page that always looks fine. Absent means the host measures nothing beyond the transport it observes anyway.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["probes"],
+      "properties": {
+        "probes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "uri", "interval_seconds"],
+            "properties": {
+              "id": { "$ref": "#/$defs/declarationId" },
+              "uri": {
+                "description": "Where the host measures, absolute and `https://`. A URI carrying credentials (`https://user:token@host/…`) is refused at submission rather than at measurement, when the finding costs a company its monitoring instead of a publisher their submission.",
+                "type": "string",
+                "pattern": "^https://[^@\\s]+$"
+              },
+              "interval_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
+              "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 60 }
+            }
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["foundation"],
+      "properties": {
+        "foundation": { "$ref": "#/$defs/range" },
+        "contracts": {
+          "type": ["object", "null"],
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" }
+        }
+      }
+    },
+    "search_projections": {
+      "type": ["array", "null"],
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projection", "subject_type", "policy_action"],
+        "properties": {
+          "projection": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$",
+            "description": "One search projection this product feeds. The id is `<product_id>.<local>`, so two products cannot claim the same projection and the search lane's `projections` table has one row per id. Absent means the product declares no projection."
+          },
+          "subject_type": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "policy_action": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$",
+            "description": "The permission the post-query check asks `platform.decide` about for every hit under this projection."
+          }
+        }
+      }
+    },
+    "notification_templates": {
+      "type": ["array", "null"],
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["template_key", "subject_key", "body_key", "required_parameters", "allowed_channels", "default_priority"],
+        "properties": {
+          "template_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$",
+            "description": "<product_id>.<local_key>. The first segment is the product namespace, so a template key is the vocabulary of exactly one product and `publish()` refuses an intent whose product_id disagrees with the row."
+          },
+          "subject_key": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "body_key": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "required_parameters": {
+            "type": "array", "maxItems": 32, "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" }
+          },
+          "allowed_channels": {
+            "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true,
+            "items": { "enum": ["inbox", "email", "sms", "push", "webhook_product", "chat"] }
+          },
+          "default_priority": { "enum": ["low", "normal", "high", "security"] },
+          "category": { "type": ["string", "null"], "maxLength": 64 }
+        }
+      }
+    },
+    "search_providers": {
+      "description": "Capability 8 of lane p1-registration: which surface serves this product's search. The registry derives the entries (`searchProviderEntry` in `services/registry/src/search-notify-declarations.mjs`); the Foundation reads them from the live manifest at read time rather than from a second store, so there is exactly one authority for \"who serves product X's search\". A product that does not declare one reads as an empty list, which a shell renders as the platform default. Optional, for the same reason `search_projections` is: requiring the key would invalidate every manifest signed before the field existed.",
+      "type": ["array", "null"],
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider_id", "endpoint"],
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$",
+            "description": "The id of the surface this product feeds. `<product_id>.<local>`, so two products cannot claim the same provider and the derivation refuses a namespace this manifest does not own."
+          },
+          "endpoint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Where the host asks this provider. Absolute; the derivation refuses an empty string at submission rather than at query time."
+          },
+          "projection_kinds": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": { "enum": ["product", "variant", "warehouse", "customer", "order", "invoice", "report", "custom"] },
+            "description": "Which projection kinds this provider serves. Closed to the same vocabulary `search_projections` uses, so a provider cannot advertise a kind the search lane does not admit."
+          }
+        }
+      }
+    },
+"integrity": { "$ref": "#/$defs/integrity" }
+  },
+  "$defs": {
+    "dottedId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "range": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "routeBase": {
+      "description": "Absolute, no trailing slash except the bare root, no wildcards, no query.",
+      "type": "string",
+      "pattern": "^/(?:[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*)*)?$"
+    },
+    "relativeRoute": {
+      "type": "string",
+      "pattern": "^/(?:[a-z0-9:{}][a-z0-9:{}._-]*(?:/[a-z0-9:{}][a-z0-9:{}._-]*)*)?$"
+    },
+    "contractRef": {
+      "type": "string",
+      "pattern": "^contract://[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*/v[0-9]+$"
+    },
+    "contractRefFragment": {
+      "description": "A registered contract schema, optionally naming one subschema inside it. The same rule as `contractRef` with the fragment Platform needs to point at one definition inside a product's contract rather than the whole document.",
+      "type": "string",
+      "pattern": "^contract://[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*/v[0-9]+(#[A-Za-z][A-Za-z0-9_]*)?$"
+    },
+    "actionDataClass": {
+      "enum": [
+        "public",
+        "operational",
+        "business_contact",
+        "customer_content",
+        "personal_data",
+        "special_category",
+        "company_confidential",
+        "secret"
+      ]
+    },
+    "capabilityId": {
+      "description": "Byte-for-byte the `capabilityId` pattern of `contract://platform/entitlements/v2`, which is also the pattern `app-manifest.v2` repeats. Repeated here for the third time on purpose rather than `$ref`-ed across documents, because the schemas are generated separately into the TypeScript and Python contract runtimes and a cross-document reference is not something either validator can resolve; copying the pattern is the smaller risk than a reference nothing can check. A future single source for all three is the contract owner's decision, recorded in `docs/lane-requests/contracts-core-1.md`.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+    },
+    "settingKey": {
+      "description": "Byte-for-byte the `settingKey` pattern of `contract://platform/settings/v2`, for the same reason as `capabilityId`. Namespaced by owner so two products cannot claim one key.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,5}$",
+      "maxLength": 160
+    },
+    "settingsScopeKind": {
+      "description": "Byte-for-byte the `scopeKind` enum of `contract://platform/settings/v2`, which is also what `app-manifest.v2` repeats. It has five members and no `app` and no `installation`, and that absence is the contract as it stands rather than an oversight here: a product that needs a scope the settings service cannot store is refused at submission with a named reason, instead of being handed a scope that silently loses its value.",
+      "enum": ["device", "user", "product", "company", "platform"]
+    },
+    "settingValueType": {
+      "description": "Byte-for-byte the `valueType` enum of `contract://platform/settings/v2`.",
+      "enum": [
+        "boolean",
+        "integer",
+        "number",
+        "string",
+        "enum",
+        "duration_seconds",
+        "secret_ref",
+        "json"
+      ]
+    },
+    "settingDataClass": {
+      "description": "Byte-for-byte the `data_class` enum of `contract://platform/settings/v2`. Chapter 17 requires a declared data classification, and a setting nobody classified is a setting nobody knows how long to keep.",
+      "enum": ["public", "operational", "company_confidential", "personal_data", "secret"]
+    },
+    "declarationId": {
+      "description": "The name a declaration carries inside this manifest. Not dotted: a dot would blur where the product id ends and the declaration begins, which is the ambiguity that lets one product squat another's namespace. `actions.name` above uses an underscore for the same reason.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "actionDataDestination": {
+      "enum": ["none", "ottili_internal", "customer_tenant", "third_party", "public_internet"]
+    },
+    "actionEffects": {
+      "description": "The declared effects, in `contract://platform/action/v1`'s own vocabulary rather than this manifest's. It is spelled out here because it is the one block the projection must never infer: Platform cannot know what a product's Action will read, write or reach, and an Action that declares less than it does fails closed at execution with an effect-escalation security event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mutation", "externality", "reversibility", "reads", "writes", "destinations"],
+      "properties": {
+        "mutation": { "enum": ["none", "create", "update", "delete", "mixed"] },
+        "externality": { "enum": ["none", "ottili", "third_party", "public"] },
+        "reversibility": { "enum": ["reversible", "compensatable", "irreversible"] },
+        "reads": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/actionDataClass" }
+        },
+        "writes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/actionDataClass" }
+        },
+        "destinations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/actionDataDestination" }
+        }
+      }
+    },
+    "actionApproval": {
+      "description": "Declares that this Action needs an approval before it may execute. The projection carries it into the ActionDefinition unchanged, and a preflight of a definition that declares one answers `approval_required` \u2014 an Action that declared an approval cannot quietly start running without it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "expires_in_seconds"],
+      "properties": {
+        "policy": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "expires_in_seconds": { "type": "integer", "minimum": 60, "maximum": 2592000 }
+      }
+    },
+    "actionDeprecation": {
+      "description": "Retires this version at publication. A definition that arrives already deprecated is still accepted, still signed and still in the history \u2014 the history is the evidence \u2014 but it is excluded from the catalogue, so no client is offered a plan for an Action nobody serves.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "message_key"],
+      "properties": {
+        "status": { "enum": ["deprecated", "withdrawn"] },
+        "message_key": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "sunset_at": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "productAction": {
+      "description": "One Action this product exposes, written in the product's own vocabulary. The projection namespaces it: the ActionDefinition id is `<product_id>.<name>`, so two products that both declare `send_invoice` cannot collide and a consumer never has to guess whose Action an id names. The declaration is carried into the ActionDefinition rather than interpreted, with exactly two derivations, both stated here because a projection that invents anything else is a second authority: the definition's `owner` is this manifest's `owner`, and its `retry_safety` follows `idempotency` (anything other than `none` is `idempotency_key_required`, because a retry that carries no key is not safe).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "input_schema",
+        "output_schema",
+        "effect_summary_schema",
+        "effects",
+        "idempotency",
+        "required_permission"
+      ],
+      "properties": {
+        "name": {
+          "description": "The Action's name inside the product's namespace. Not dotted: a dot here would blur where the product id ends and the Action begins, which is precisely the ambiguity that lets one product squat another's namespace.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": { "$ref": "#/$defs/semver" },
+        "title_key": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+        "description_key": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+        "input_schema": { "$ref": "#/$defs/contractRefFragment" },
+        "output_schema": { "$ref": "#/$defs/contractRefFragment" },
+        "effect_summary_schema": { "$ref": "#/$defs/contractRefFragment" },
+        "risk_class": {
+          "description": "How dangerous running this Action is, as the product assesses it; absent means `moderate`. Platform does not compute it: only the product knows whether its Action moves money, touches a person or reaches the public. It is disclosed in the catalogue so a consumer \u2014 Rooke included \u2014 can rank and gate without executing anything.",
+          "type": "string",
+          "enum": ["low", "moderate", "high", "critical"]
+        },
+        "required_permission": {
+          "description": "The one permission the Action's execution is authorized against. The projection publishes it as the definition's sole `required_permissions` entry, so the Action cannot be invoked by a caller who holds some other permission of the same product.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+        },
+        "required_entitlements": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "approval": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/actionApproval" }] },
+        "idempotency": { "enum": ["required", "supported", "none"] },
+        "supports_dry_run": {
+          "description": "Whether this Action can be asked what it would do without doing it. Absent means `false`: an Action that cannot dry-run must not be told it can, because a consumer that plans against a dry run that does not exist is planning against a promise nobody kept.",
+          "type": "boolean"
+        },
+        "timeout_seconds": {
+          "description": "How long one execution may take before the plan's execution is abandoned. Absent means 30 seconds \u2014 a stated default rather than an open-ended one, because a consumer preflighting a long Action needs a bound to show.",
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "cancellation": {
+          "description": "How the Action stops when it is asked to. Absent means `cooperative`: the handler observes cancellation and finishes its current step. An Action that cannot be stopped says `unsupported` rather than inheriting a promise it will not keep.",
+          "enum": ["cooperative", "transactional", "unsupported"]
+        },
+        "effects": { "$ref": "#/$defs/actionEffects" },
+        "deprecation": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/actionDeprecation" }]
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalization", "digest", "signature"],
+      "properties": {
+        "canonicalization": { "const": "rfc8785-json" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        }
+      }
+    }
+  }
+}

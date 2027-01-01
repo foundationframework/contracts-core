@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/request-context/v1",
+  "title": "Ottili pagination, cursor, revision, idempotency and request/trace context",
+  "description": "Blueprint chapters 17, 36 and 39. One cursor semantic, one revision semantic and one idempotency semantic for the whole platform — CURRENT_STATE_EVIDENCE records several competing cursor and SemVer implementations; this schema is the single owner. The decoded cursor is bound to the company and to the sort it was issued for, so a cursor cannot be replayed across tenants or across a different ordering.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "trace_id"],
+  "properties": {
+    "schema_version": { "const": "ottili.request-context/v1" },
+    "request_id": { "type": "string", "minLength": 8, "maxLength": 128 },
+    "trace_id": { "type": "string", "minLength": 8, "maxLength": 128 },
+    "span_id": { "type": ["string", "null"], "minLength": 8, "maxLength": 128 },
+    "correlation_id": { "type": ["string", "null"], "minLength": 8, "maxLength": 128 },
+    "causation_id": { "type": ["string", "null"], "minLength": 8, "maxLength": 128 },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKeyOrNull" },
+    "if_match": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+    "company_id": {
+      "type": ["string", "null"],
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    }
+  },
+  "$defs": {
+    "idempotencyKey": {
+      "description": "Client-supplied replay key. Required on every mutating operation whose action declares `idempotency: required`; a missing key is `idempotency_key_required`, never an accepted retry.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$"
+    },
+    "idempotencyKeyOrNull": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$"
+    },
+    "revision": {
+      "description": "Opaque resource revision. Compared byte-wise; never parsed for ordering by a consumer.",
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "pageRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limit"],
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "cursor": { "type": ["string", "null"], "minLength": 1, "maxLength": 4096 }
+      }
+    },
+    "cursorPayload": {
+      "description": "The decoded cursor. Encoded form is base64url over the RFC 8785 canonical JSON of this object. `company_id` and `sort` binding make a cursor non-transferable between tenants and orderings.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "sort", "last_key", "issued_at"],
+      "properties": {
+        "v": { "const": 1 },
+        "sort": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "last_key": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "company_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "issued_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "revisionPrecondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["required", "supported", "none"] },
+        "if_match": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 }
+      }
+    }
+  }
+}

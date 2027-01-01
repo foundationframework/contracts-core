@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/files-retention/v2",
+  "title": "Ottili files — retention policy, legal hold and WORM storage class (PROPOSED)",
+  "description": "Blueprint chapters 30, 43 and 7.4 (HQ v2), GoBD archive. A file may carry a retention policy that no mutation may shorten and a legal hold that no mutation may lift while the case is open. This schema owns the policy and hold shapes the files index stores; the bytes themselves are governed by `contract://platform/files/v2` and its `storage_class` WORM directive. Additive to the frozen baseline: every member here is new, and every field the index cannot yet populate is optional.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "retention"],
+  "properties": {
+    "schema_version": { "const": "ottili.files-retention/v2" },
+    "retention": { "$ref": "#/$defs/retentionRecord" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "retentionClass": {
+      "description": "A WORM storage class. `worm_legal` is the GoBD archive class: bytes are written once and may not be read-modified or rewritten, and the object may not be deleted before the retention window elapses. `worm_hold` is the same byte guarantee for the period a legal hold is open. `standard` is the default and carries no WORM promise.",
+      "enum": ["standard", "worm_legal", "worm_hold"]
+    },
+    "retentionPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retention_class", "retained_until"],
+      "properties": {
+        "retention_class": { "$ref": "#/$defs/retentionClass" },
+        "retained_until": { "$ref": "$defs/timestamp" },
+        "legal_basis": { "type": ["string", "null"], "maxLength": 256 },
+        "case_id": { "type": ["string", "null"], "maxLength": 128 }
+      }
+    },
+    "legalHold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hold_id", "company_id", "file_id", "case_id", "placed_by", "placed_at", "active"],
+      "properties": {
+        "hold_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "file_id": { "type": "string" },
+        "case_id": { "type": ["string", "null"] },
+        "placed_by": { "$ref": "#/$defs/id" },
+        "placed_at": { "$ref": "$defs/timestamp" },
+        "released_by": { "type": ["string", "null"] },
+        "released_at": { "$ref": ["$defs/timestamp", "null"] },
+        "reason": { "type": ["string", "null"], "maxLength": 512 },
+        "active": { "type": "boolean" }
+      }
+    },
+    "retentionRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file_id", "company_id", "policy", "holds", "effective_retained_until"],
+      "properties": {
+        "file_id": { "type": "string" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "policy": { "$ref": "#/$defs/retentionPolicy" },
+        "previous_policy": { "type": ["$defs/retentionPolicy", "null"] },
+        "holds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/legalHold" }
+        },
+        "effective_retained_until": { "$ref": "$defs/timestamp" },
+        "immutable": { "type": "boolean" }
+      }
+    }
+  }
+}

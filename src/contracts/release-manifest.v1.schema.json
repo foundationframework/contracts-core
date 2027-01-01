@@ -1,0 +1,356 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/release-manifest/v1",
+  "title": "Ottili Release Manifest v1",
+  "description": "Blueprint chapters 60 and 61. One Release Registry record binds source SHA, versions, contract and schema digests, artifact digests, SBOM, provenance, signature, migration version, audience profile and the rollback manifest. CURRENT_STATE_EVIDENCE section 10 recorded five disagreeing version truths (public changelog 1.0.9, tag 1.0.10, service 1.0.9, app metadata 0.1.0, F workspaces 1.0.13, O Foundation 1.0.10); every public projection is derived from this record and from nothing else.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "release_id",
+    "subject",
+    "source",
+    "versions",
+    "contracts",
+    "artifacts",
+    "sbom",
+    "provenance",
+    "migration",
+    "audience",
+    "rollback",
+    "integrity"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.release/v1" },
+    "release_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{2,127}$" },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "owner"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "product",
+            "platform_surface",
+            "app",
+            "foundation",
+            "service",
+            "platform_packages"
+          ]
+        },
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "owner": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "commit", "tree_digest"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "tree_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["release_version", "components"],
+      "properties": {
+        "release_version": { "$ref": "#/$defs/semver" },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "version"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "version": { "$ref": "#/$defs/semver" }
+            }
+          }
+        }
+      }
+    },
+    "contracts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["contract_id", "version", "schema_digest"],
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "pattern": "^contract://[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*/v[0-9]+$"
+          },
+          "version": { "$ref": "#/$defs/semver" },
+          "schema_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "digest"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "kind": { "enum": ["npm_tarball", "python_wheel", "container_image", "static_bundle"] },
+          "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "sbom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "digest", "component_count"],
+      "properties": {
+        "format": { "enum": ["cyclonedx-1.5-json", "spdx-2.3-json"] },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "component_count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["builder_id", "build_type", "invocation_digest", "materials_digest"],
+      "properties": {
+        "builder_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "build_type": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "invocation_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "materials_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "migration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["migration_version", "forward_only"],
+      "properties": {
+        "migration_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "forward_only": { "type": "boolean" }
+      }
+    },
+    "audience": {
+      "description": "Blueprint chapter 60 release profiles. The profile decides which gates are mandatory; `engineering_alpha` explicitly never permits a customer-facing claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "public_claim_allowed"],
+      "properties": {
+        "profile": {
+          "enum": [
+            "engineering_alpha",
+            "public_apache_package_alpha",
+            "private_managed_beta",
+            "public_beta_free",
+            "paid_enterprise_ga"
+          ]
+        },
+        "public_claim_allowed": { "type": "boolean" }
+      }
+    },
+    "health_gate": {
+      "description": "What healthy means for this release, declared by the release. Blueprint chapter 74 criterion 10 pairs an immutable artifact with a health-DRIVEN rollback, and a gate can only be driven by something the release itself names; a gate built on nothing the release says degenerates into a comparison on one HTTP status code. The Platform's own readiness probe is the concrete case: it answers 200 ready while /v2/status answers 200 degraded, because every component that is not ok is marked required: false. A host in that state has six failing components and a green gate. Optional, because a manifest written before this field existed cannot be made invalid by it; required_components then carries minItems 1, so a release that opts into being gated has to say what must be true, and naming nothing stays the defect this block makes expressible rather than the default.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objective", "window_seconds", "min_observations", "required_components"],
+      "properties": {
+        "objective": {
+          "description": "The named reading of health this release is gated on, rather than a status code. all_required_components_ok requires each named component to be ok. all_required_components_healthy additionally refuses a component that is merely degraded, which is the difference between a host whose six failing components are optional and one whose optional component is degraded deliberately. sli_within_objective delegates the judgement to a named indicator and its threshold, and is the only member that is a claim about a number.",
+          "enum": [
+            "all_required_components_ok",
+            "all_required_components_healthy",
+            "sli_within_objective"
+          ]
+        },
+        "sli": {
+          "description": "The indicator behind sli_within_objective, and refused for the other two objectives: a threshold nothing consults is a number an operator believes is being watched. minLength 1 on the name for the same reason required_components has minItems 1 - an empty objective is a gate that measures nothing and reports success.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "operator", "threshold"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+            },
+            "operator": { "enum": ["lt", "lte", "eq", "gte", "gt"] },
+            "threshold": { "type": "number" }
+          }
+        },
+        "window_seconds": {
+          "description": "How long the candidate is observed before it is judged. One sample is not a decision: a process that is healthy at the single moment it is asked has demonstrated nothing, and a gate that reads once is a gate a process about to fail can pass.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "min_observations": {
+          "description": "How many independent observations the window must contain. This is what stops a long window from being satisfied by a single sample spread thinly across it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "required_components": {
+          "description": "The components that must be ok for this release to be judged healthy, named as the health surface reports them; /v2/health/ready and /v2/status publish the same component names. minItems 1 is deliberate and is the difference between a gate that can see a degraded host and one that cannot.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+          }
+        }
+      }
+    },
+    "deployment": {
+      "description": "The environment a release is actually running in, and the closed set of configuration it is allowed to receive. Three measured defects live in this one block and all three have the same shape: a value the operator believed they had set, and the running process did not have. First, a production declaration can be silently overwritten - the host refuses --host=0.0.0.0 and refuses a missing --fixture, but the unit inherits the NODE_ENV of whatever shell invoked it, so a deployment can be declared production and started as something else. environment is the single declaration and promoted_from is the chain that produced it, so a release that reached production without a staging predecessor is visible in the record instead of in a shell history. Second, the variable set is a fixed list written into two lines of a shell script, so every deployment variable outside it is dropped in silence: an exported OTTILI_CORS_ORIGINS is discarded and the gateway falls back to no allowlist, which is contract-correct and not what the operator meant. required_variables turns that list into a declaration, and a name absent from it has no defined value here. Third, a product unit starts from a placeholder DATABASE_URL copied out of .env.example under Restart=always, so an unresolved secret presents as a crash loop every three seconds rather than as a refusal. secret_refs is the only member that can carry a secret and it carries a URI, never a value, and there is deliberately no default: the placeholder in .env.example is a default that already shipped.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "required_variables"],
+      "properties": {
+        "environment": { "$ref": "#/$defs/environment" },
+        "promoted_from": {
+          "description": "The environments this release was promoted through, in order. A staging environment that no record names is a shell script somebody runs by hand, and a rollback rehearsed only against production is a rollback rehearsed against customers.",
+          "type": ["array", "null"],
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/environment" }
+        },
+        "required_variables": {
+          "description": "The closed set of configuration this deployment receives. A name not listed here has no defined value in this release, which is the default-deny that the fixed shell list was reaching for by accident.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/deploymentVariable" }
+        }
+      }
+    },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy", "target_release_id", "verified"],
+      "properties": {
+        "strategy": {
+          "enum": ["redeploy_previous_digest", "forward_fix_only", "restore_from_backup"]
+        },
+        "target_release_id": { "type": ["string", "null"], "maxLength": 128 },
+        "verified": { "type": "boolean" },
+        "evidence": { "$ref": "#/$defs/rollbackEvidence" }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalization", "digest", "signature"],
+      "properties": {
+        "canonicalization": { "const": "rfc8785-json" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "environment": {
+      "description": "development|staging|production, repeated verbatim from contract://platform/policy/v2 and contract://platform/rollout/v2 because a canonical schema may not depend on another canonical schema's internals, and a sixth spelling of the same three words would be worse than a copied list. The repository still carries five such lists - cloud/v2 adds test, domain-manifest/v1 and security/v2 spell the first entry integration - and reconciling them is the contract owner's decision, filed rather than decided here.",
+      "enum": ["development", "staging", "production"]
+    },
+    "secretRef": {
+      "description": "How a secret is named: a URI, never a value. The version is part of the reference so a rotation is a new reference rather than the same name meaning something new, which is what makes a rollback to a known secret state possible. platform/security/v2 remains the authority; this is the shape of the pointer, not a second store.",
+      "type": "string",
+      "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+    },
+    "deploymentVariable": {
+      "description": "One declared configuration input of a deployment. secret_refs empty means the deployment supplies the value itself; non-empty means it must be resolved from the secret store before the unit starts, and a reference that does not resolve is a refusal rather than a fallback to the placeholder. There is no default member and no member that can hold a value, so a secret cannot be written into a release record and an unset secret cannot be papered over with one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "required", "secret_refs"],
+      "properties": {
+        "name": {
+          "description": "The environment variable name, upper snake case, as the unit's Environment= line spells it.",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+        },
+        "required": {
+          "description": "Whether the deployment refuses to start without this variable. A variable that is not required and has no value is simply absent, which is the one honest reading of an undeclared variable; the difference from today is that the answer is declared here instead of emerging from which two lines of a shell script somebody edited.",
+          "type": "boolean"
+        },
+        "secret_refs": {
+          "description": "The secret references this variable is resolved from, in order of preference. minItems 0 is allowed and means not a secret.",
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/secretRef" }
+        }
+      }
+    },
+    "rollbackEvidence": {
+      "description": "The receipt for verified. verified true on its own asserts that a rollback happened and was checked, and carries nothing that could be checked - chapter 90's claims success without evidence, in the shape it takes in a release record, and the shape nobody notices because the boolean is true. This is what a reader can verify instead: which release was abandoned, which one took its place, when, what the gate concluded, and the digest of the manifest the claim was computed over, so a receipt cannot be lifted onto a different release. It stays optional and verified stays required, because a manifest written before this field existed cannot be made invalid, and because removing either one is a breaking change to a record that is already signed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "performed_at",
+        "from_release_id",
+        "to_release_id",
+        "gate_outcome",
+        "manifest_digest"
+      ],
+      "properties": {
+        "performed_at": {
+          "description": "When the rollback was performed, RFC 3339 with an offset. A receipt without a time cannot be ordered against the release it describes.",
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+        },
+        "from_release_id": {
+          "description": "The release that was abandoned. Matches this record's own release_id when the rollback undoes the release the record describes, and is a different id when the record is itself the receipt for a rollback that happened after it.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9][a-z0-9.-]{2,127}$"
+        },
+        "to_release_id": {
+          "description": "The release that took its place, or null when the strategy is forward_fix_only and nothing was redeployed.",
+          "type": ["string", "null"],
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9][a-z0-9.-]{2,127}$"
+        },
+        "gate_outcome": {
+          "description": "What the health gate concluded, recorded even when it is failed. A rollback that succeeded is the receipt a later release needs most, and a receipt that only exists for the happy path is a receipt that exists exactly when it is not needed.",
+          "enum": ["passed", "failed"]
+        },
+        "manifest_digest": {
+          "description": "The integrity.digest of the manifest this claim was computed over, so the receipt is bound to the bytes it describes and cannot be reused against a re-signed release.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

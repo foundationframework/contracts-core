@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/files-links/v2",
+  "title": "Ottili files — expiring public link (PROPOSED)",
+  "description": "Blueprint chapters 30 and 43, workstream H. A portal may hand a file to a third party without a session by issuing a single-use, time-boxed public link. The link is a token the broker mints, never a re-issue of a download grant: a grant redeems bytes through an authenticated session, a link redeems bytes through the token alone. Additive to the frozen baseline: every member here is new.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "link"],
+  "properties": {
+    "schema_version": { "const": "ottili.files-links/v2" },
+    "link": { "$ref": "#/$defs/linkRecord" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "linkState": {
+      "description": "A link is a small state machine. `active` is the only state a caller can create; `redeemed` and `expired` are terminal.",
+      "enum": ["active", "redeemed", "expired", "revoked"]
+    },
+    "linkRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["link_id", "file_id", "company_id", "version", "token", "state", "created_by", "created_at", "expires_at", "single_use", "max_redeems", "redeem_count"],
+      "properties": {
+        "link_id": { "$ref": "#/$defs/id" },
+        "file_id": { "type": "string" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "version": { "type": "integer", "minimum": 1 },
+        "token": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "state": { "$ref": "#/$defs/linkState" },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "$defs/timestamp" },
+        "expires_at": { "$ref": "$defs/timestamp" },
+        "single_use": { "type": "boolean" },
+        "max_redeems": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "redeem_count": { "type": "integer", "minimum": 0 },
+        "label": { "type": ["string", "null"], "maxLength": 128 },
+        "password_hash": { "type": ["string", "null"], "description": "bcrypt hash, when the link is access-gated" },
+        "revoked_by": { "type": ["string", "null"] },
+        "revoked_at": { "$ref": ["$defs/timestamp", "null"] },
+        "product_id": { "type": ["string", "null"] },
+        "note": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    }
+  }
+}

@@ -1,0 +1,508 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/flows/v2",
+  "title": "Ottili flows — immutable definitions, typed nodes and ports, run state machine, schedules and compensation",
+  "description": "Blueprint chapters 37 and 38. This promotes `contract://platform/flows/v2` from an owner-hosted surface to a canonical schema. A definition is immutable once published: editing produces a new version, and a run records the version it started on, so a run's behaviour cannot change under it while it is paused waiting for an approval. Ports are typed and connections are checked against the types, which is what turns a broken flow into a publish-time refusal instead of a runtime crash three nodes in. Credentials appear only as connection references — the wire format has no member a token could be written into, which is the specific defect this replaces. And compensation is declared per node rather than inferred: a step that cannot be undone says so, and the engine refuses to plan a rollback that would silently skip it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "definition"],
+  "properties": {
+    "schema_version": { "const": "ottili.flows/v2" },
+    "definition": { "$ref": "#/$defs/flowDefinition" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "nodeKey": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+    "portName": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+
+    "portType": {
+      "description": "The type vocabulary connections are checked against. `json` is the escape hatch and is deliberately unpleasant to use: connecting a `json` port to a typed one is allowed in one direction only, so a flow cannot lose its typing by accident in the middle.",
+      "enum": [
+        "string",
+        "integer",
+        "number",
+        "boolean",
+        "json",
+        "file_ref",
+        "record_ref",
+        "secret_ref",
+        "list",
+        "void"
+      ]
+    },
+
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "required"],
+      "properties": {
+        "name": { "$ref": "#/$defs/portName" },
+        "type": { "$ref": "#/$defs/portType" },
+        "item_type": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/portType" }] },
+        "required": { "type": "boolean" },
+        "title_key": { "type": ["string", "null"], "maxLength": 128 }
+      }
+    },
+
+    "nodeKind": {
+      "description": "What a node fundamentally does, which is what the engine needs to schedule it. `action` calls the Action mechanism, so a flow node cannot invent a permission model of its own; `approval` suspends the run; `product` is a node a product registered through the node SDK and whose body the platform never reads.",
+      "enum": [
+        "trigger",
+        "action",
+        "condition",
+        "loop",
+        "wait",
+        "approval",
+        "compensation",
+        "product",
+        "terminal"
+      ]
+    },
+
+    "compensation": {
+      "description": "How a completed node is undone. `none` is a valid, explicit answer: a step that sent an email cannot be un-sent, and saying so is what lets the engine tell an operator that a rollback will be partial instead of pretending it was clean. A `product_handler` compensation needs a target: a `handler_key` for a node the deployment wired in-process, or an `endpoint_path` for a node the Platform reaches over HTTP. Either one alone is a compensation hook with nowhere to go, so a declaration naming neither is refused at registration rather than discovered during a rollback.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": { "enum": ["none", "action", "product_handler", "manual"] },
+        "action_id": { "type": ["string", "null"], "maxLength": 128 },
+        "handler_key": { "type": ["string", "null"], "maxLength": 128 },
+        "endpoint_path": {
+          "description": "The path on the product's own base URL that receives the undo call, for a `product_handler` reached over HTTP. A relative path, never an absolute URL: an absolute one would be a second egress target that nothing validated at registration.",
+          "type": ["string", "null"],
+          "maxLength": 256
+        },
+        "secret_ref": {
+          "description": "Where the HMAC key for the compensation call is held, by reference and never by value. The Platform resolves it through the secret authority; a registration carrying the key itself would put a credential in a row every company can read.",
+          "type": ["string", "null"],
+          "maxLength": 160
+        },
+        "note_key": { "type": ["string", "null"], "maxLength": 128 }
+      }
+    },
+
+    "executionTarget": {
+      "description": "Where a registered node's work actually happens. The Platform schedules it and never interprets it, so this is the one member that says which of two very different machines runs the body. `product_endpoint` is a signed HTTPS call to a host the product owns. `worker_queue` is a durable job the product's own worker leases under the Platform's fence @@ the same lease, the same fence and the same retry budget as any other job, so the Platform has exactly one claim protocol rather than a second one invented for flow nodes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["product_endpoint", "worker_queue"] },
+        "url": {
+          "description": "Absolute https URL of the product's handler, for `product_endpoint`. Checked against the deployment's egress allowlist at registration *and* at every call, because an allowlist validated once is a configuration that was true when it was read.",
+          "type": ["string", "null"],
+          "maxLength": 512
+        },
+        "method": {
+          "description": "The HTTP method the Platform uses. Never a safe method: a node has an effect. `null` on a `worker_queue` target, where no HTTP call happens — the stored target names every member so a read never leaves a consumer inferring which members are meaningful from which are missing.",
+          "enum": ["POST", "PUT", null]
+        },
+        "secret_ref": {
+          "description": "The per-product HMAC secret, by reference. Every call is signed with it and the product verifies the signature itself; a body a product trusts because it arrived over TLS alone is a body anybody who can reach the network can produce.",
+          "type": ["string", "null"],
+          "maxLength": 160
+        },
+        "job_type": {
+          "description": "The registered job type a product worker leases, for `worker_queue`. It names code the product wrote, so it must itself be a registered type rather than a free string a caller supplies.",
+          "type": ["string", "null"],
+          "maxLength": 160
+        },
+        "queue": { "type": ["string", "null"], "maxLength": 64 },
+        "lease_seconds": { "type": ["integer", "null"], "minimum": 5, "maximum": 3600 },
+        "max_attempts": { "type": ["integer", "null"], "minimum": 1, "maximum": 32 }
+      }
+    },
+
+    "retryPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_attempts", "backoff", "initial_delay_seconds"],
+      "properties": {
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "backoff": { "enum": ["none", "fixed", "exponential"] },
+        "initial_delay_seconds": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "max_delay_seconds": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400 },
+        "retry_on": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "timeout",
+              "dependency_unavailable",
+              "dependency_degraded",
+              "rate_limited",
+              "conflict"
+            ]
+          }
+        }
+      }
+    },
+
+    "nodeDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "kind", "type_id", "inputs", "outputs", "compensation"],
+      "properties": {
+        "key": { "$ref": "#/$defs/nodeKey" },
+        "kind": { "$ref": "#/$defs/nodeKind" },
+        "type_id": {
+          "description": "Which registered node type this is an instance of. The registration owns the port shape and the permission; the instance owns only its configuration and its wiring.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,4}$",
+          "maxLength": 128
+        },
+        "title_key": { "type": ["string", "null"], "maxLength": 128 },
+        "inputs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/port" }
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/port" }
+        },
+        "config": {
+          "description": "Node configuration, as declared literals only. Every value is a scalar; a credential belongs in `connection_ref` and there is no member here it could be written into instead.",
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "value"],
+            "properties": {
+              "name": { "$ref": "#/$defs/portName" },
+              "value": { "type": ["boolean", "integer", "number", "string", "null"] }
+            }
+          }
+        },
+        "connection_ref": {
+          "description": "The integration connection this node uses, by id. Never a credential: the engine resolves the connection through `platform.integrations`, which resolves the secret through `platform.security`, and neither value passes through a flow record.",
+          "type": ["string", "null"]
+        },
+        "retry": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/retryPolicy" }] },
+        "timeout_seconds": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400 },
+        "compensation": { "$ref": "#/$defs/compensation" },
+        "position": {
+          "description": "The visual editor contract: a position the editor owns and the engine ignores. Kept in the definition so a layout survives an export and re-import rather than being reconstructed by a layout algorithm that moves everything.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y"],
+              "properties": {
+                "x": { "type": "integer", "minimum": -100000, "maximum": 100000 },
+                "y": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+              }
+            }
+          ]
+        }
+      }
+    },
+
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from_node", "from_port", "to_node", "to_port"],
+      "properties": {
+        "from_node": { "$ref": "#/$defs/nodeKey" },
+        "from_port": { "$ref": "#/$defs/portName" },
+        "to_node": { "$ref": "#/$defs/nodeKey" },
+        "to_port": { "$ref": "#/$defs/portName" },
+        "condition_value": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    },
+
+    "schedule": {
+      "description": "When a flow starts by itself. `cron` is a five-field expression with an explicit time zone, because a schedule without one drifts twice a year and nobody notices until an invoice run happens at the wrong hour.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "enabled"],
+      "properties": {
+        "kind": { "enum": ["manual", "cron", "interval", "event"] },
+        "enabled": { "type": "boolean" },
+        "cron": { "type": ["string", "null"], "maxLength": 128 },
+        "timezone": { "type": ["string", "null"], "maxLength": 64 },
+        "interval_seconds": { "type": ["integer", "null"], "minimum": 60, "maximum": 31536000 },
+        "event_type": { "type": ["string", "null"], "maxLength": 128 },
+        "max_concurrent_runs": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+
+    "flowDefinition": {
+      "description": "One immutable version. `content_digest` covers the nodes, the connections and the schedule; publishing the same content twice yields the same digest and is idempotent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flow_id",
+        "version",
+        "company_id",
+        "owner",
+        "name",
+        "state",
+        "nodes",
+        "connections",
+        "schedule",
+        "created_by",
+        "created_at",
+        "content_digest",
+        "revision"
+      ],
+      "properties": {
+        "flow_id": { "$ref": "#/$defs/id" },
+        "version": { "type": "integer", "minimum": 1 },
+        "company_id": { "$ref": "#/$defs/id" },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "product_id": { "type": ["string", "null"], "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "state": { "enum": ["draft", "published", "archived"] },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/nodeDefinition" }
+        },
+        "connections": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/connection" }
+        },
+        "schedule": { "$ref": "#/$defs/schedule" },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "published_at": { "type": ["string", "null"] },
+        "content_digest": { "$ref": "#/$defs/digest" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "runState": {
+      "description": "The run state machine. `suspended` is the approval pause and is distinct from `waiting`, which is a timer: an operator looking at a stuck flow needs to know whether it is waiting for a person or for a clock. `compensating` is a first-class state because a rollback can itself fail, and hiding that inside `failed` loses the difference between \"it broke\" and \"it broke and the undo also broke\".",
+      "enum": [
+        "pending",
+        "running",
+        "waiting",
+        "suspended",
+        "compensating",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "timed_out"
+      ]
+    },
+
+    "nodeRunState": {
+      "enum": [
+        "pending",
+        "running",
+        "succeeded",
+        "failed",
+        "skipped",
+        "compensated",
+        "compensation_failed",
+        "cancelled",
+        "timed_out"
+      ]
+    },
+
+    "nodeRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node_key", "state", "attempt", "started_at"],
+      "properties": {
+        "node_key": { "$ref": "#/$defs/nodeKey" },
+        "state": { "$ref": "#/$defs/nodeRunState" },
+        "attempt": { "type": "integer", "minimum": 0, "maximum": 32 },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "finished_at": { "type": ["string", "null"] },
+        "output_digest": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] },
+        "approval_request_id": { "type": ["string", "null"] },
+        "action_receipt_id": { "type": ["string", "null"] },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "error_detail": { "type": ["string", "null"], "maxLength": 1024 }
+      }
+    },
+
+    "flowRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "flow_id",
+        "flow_version",
+        "company_id",
+        "state",
+        "trigger",
+        "started_by",
+        "started_at",
+        "node_runs",
+        "idempotency_key",
+        "revision"
+      ],
+      "properties": {
+        "run_id": { "$ref": "#/$defs/id" },
+        "flow_id": { "$ref": "#/$defs/id" },
+        "flow_version": {
+          "description": "Pinned at start. A run that read the current version at each step would change behaviour under an editor's hands, which is exactly what makes a suspended run dangerous.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "company_id": { "$ref": "#/$defs/id" },
+        "state": { "$ref": "#/$defs/runState" },
+        "trigger": { "enum": ["manual", "schedule", "event", "api", "replay"] },
+        "started_by": { "$ref": "#/$defs/id" },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "finished_at": { "type": ["string", "null"] },
+        "node_runs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 4096,
+          "items": { "$ref": "#/$defs/nodeRun" }
+        },
+        "idempotency_key": {
+          "description": "One key, one run. A retried trigger with the same key returns the existing run rather than starting a second, which is what stops a webhook redelivery from paying an invoice twice.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "replay_of": { "type": ["string", "null"] },
+        "deadline_at": {
+          "description": "The moment the run is ended as timed out, or null when its flow sets none.",
+          "type": ["string", "null"]
+        },
+        "cancel_reason": { "type": ["string", "null"], "maxLength": 256 },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "nodeTypeRegistration": {
+      "description": "The node SDK's contract: how a product registers a node the platform will schedule but never interpret. The permission is required — a node that runs with the flow owner's ambient authority is how a low-privileged flow author reaches a high-privileged effect. The members outside `required` are optional for a node the deployment wired in-process, which has a handler in this process rather than a target on the network, and mandatory for a node a product publisher registered, whose `execution_target` is the only thing that says who runs it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type_id",
+        "owner",
+        "kind",
+        "inputs",
+        "outputs",
+        "policy_action",
+        "compensation",
+        "revision"
+      ],
+      "properties": {
+        "type_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "product_id": { "type": ["string", "null"], "maxLength": 32 },
+        "kind": { "$ref": "#/$defs/nodeKind" },
+        "title_key": { "type": ["string", "null"], "maxLength": 128 },
+        "inputs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/port" }
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/port" }
+        },
+        "policy_action": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "required_scopes": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "requires_connection_provider": { "type": ["string", "null"], "maxLength": 48 },
+        "compensation": { "$ref": "#/$defs/compensation" },
+        "version": {
+          "description": "The publisher's own version of this node type, as semver. Distinct from `revision`, which is the Platform's derived content revision: two publishers may ship the same version, and one publisher changing only its schema changes only the revision.",
+          "type": ["string", "null"],
+          "maxLength": 64
+        },
+        "input_schema": {
+          "description": "JSON Schema the values arriving on the node's input ports must satisfy, checked before the handler is called. A port list says which wires exist; this says what may travel on them.",
+          "type": ["object", "null"]
+        },
+        "output_schema": {
+          "description": "JSON Schema the handler's outputs must satisfy, checked before they reach the next node. Checked here as well as against the declared ports, because a port may be `json`.",
+          "type": ["object", "null"]
+        },
+        "timeout_seconds": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400 },
+        "retry": {
+          "description": "The default retry policy for every instance of this type. A node instance may narrow it and may never widen it: a type that is safe to retry three times is not thereby safe to retry thirty.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/retryPolicy" }]
+        },
+        "requires_idempotency": {
+          "description": "Whether the handler applies a side effect and so must dedupe on the step's idempotency key. Required to be `true` for any target reached over the network, because a redelivery across a process boundary is the normal case there rather than the exception.",
+          "type": ["boolean", "null"]
+        },
+        "execution_target": {
+          "description": "Where the work runs. `null` means the deployment wired a handler in-process, which is true of every Platform-owned node and false of every product-published one.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/executionTarget" }]
+        },
+        "entitlement": {
+          "description": "The product a company must hold for this node type to be usable by its runs. Checked at registration and again per node, so a company that loses the product mid-run stops being able to run the node rather than quietly finishing the run it started.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["product_id"],
+          "properties": {
+            "product_id": { "type": "string", "maxLength": 64 },
+            "entitlement_key": { "type": ["string", "null"], "maxLength": 128 }
+          }
+        },
+        "node_type_namespace": {
+          "description": "The claimed root of this type's namespace. Held once per product at platform level rather than per company, for the reason `services/policy` claims a permission namespace the same way: a vocabulary scoped by company lets one tenant become a second authority over a name every other tenant's flows also use.",
+          "type": ["string", "null"],
+          "maxLength": 64
+        },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "validationFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "detail"],
+      "properties": {
+        "code": {
+          "enum": [
+            "unknown_node_type",
+            "port_missing",
+            "port_type_mismatch",
+            "required_input_unconnected",
+            "unknown_node_reference",
+            "cycle_detected",
+            "no_trigger",
+            "multiple_triggers",
+            "credential_in_config",
+            "connection_provider_mismatch",
+            "compensation_undeclared",
+            "schedule_invalid",
+            "permission_missing"
+          ]
+        },
+        "node_key": { "type": ["string", "null"], "maxLength": 64 },
+        "port_name": { "type": ["string", "null"], "maxLength": 32 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    }
+  }
+}

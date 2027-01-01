@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/notifications/v2",
+  "title": "Ottili notifications — intents, channels, preferences, dedupe, delivery status and dead letter",
+  "description": "Blueprint chapters 31 and 51. This promotes `contract://platform/notifications/v2` from an owner-hosted surface to a canonical schema. The division is that a product owns *what it wants to say* and the platform owns *whether, where and how often it is said*. An intent therefore carries message keys and typed parameters, never rendered prose: a service that accepted a formatted string would be a service in which one product's copy reaches another product's locale. Deduplication is by a caller-supplied key within a window, so a retried publish is one notification rather than two, and the window is part of the record so an operator can see why a second one was suppressed. Delivery is a state machine with a terminal dead letter: a channel that keeps failing stops being retried and becomes visible, rather than filling a queue forever.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "intent"],
+  "properties": {
+    "schema_version": { "const": "ottili.notifications/v2" },
+    "intent": { "$ref": "#/$defs/notificationIntent" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "messageKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,5}$",
+      "maxLength": 160
+    },
+    "locale": { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+    "localeBinding": {
+      "description": "One locale's rendered subject/body keys for a template. A template carries a base subject_key/body_key and may carry one binding per supported locale; the delivery resolves the recipient's locale and falls back to the base keys when no binding exists. A binding whose locale the deployment does not render is refused at registration with `locale_not_supported` rather than stored and silently ignored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject_key", "body_key"],
+      "properties": {
+        "subject_key": { "$ref": "#/$defs/messageKey" },
+        "body_key": { "$ref": "#/$defs/messageKey" }
+      }
+    },
+
+    "channel": {
+      "description": "Where a notification can go. `inbox` is the in-product record and is always available; the rest are transports that can fail, be disabled or be unavailable for a given actor.",
+      "enum": ["inbox", "email", "sms", "push", "webhook_product", "chat"]
+    },
+
+    "priority": {
+      "description": "`security` is separate from `high` because it is the one priority preferences cannot switch off. A person may decline every marketing message; they may not decline being told their password changed.",
+      "enum": ["low", "normal", "high", "security"]
+    },
+
+    "parameterValue": {
+      "type": ["boolean", "integer", "number", "string", "null"]
+    },
+
+    "templateParameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+        "value": { "$ref": "#/$defs/parameterValue" },
+        "data_class": { "enum": ["public", "operational", "company_confidential", "personal_data"] }
+      }
+    },
+
+    "notificationIntent": {
+      "description": "What a product asked for. It names a template and supplies parameters; the platform decides the locale, the channels and whether it is a duplicate. `dedupe_key` is the product's own idempotency key — the same key inside the window yields the same notification rather than a second one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intent_id",
+        "company_id",
+        "product_id",
+        "template_key",
+        "parameters",
+        "recipients",
+        "priority",
+        "dedupe_key",
+        "dedupe_window_seconds",
+        "created_at"
+      ],
+      "properties": {
+        "intent_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "template_key": { "$ref": "#/$defs/messageKey" },
+        "parameters": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/templateParameter" }
+        },
+        "recipients": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "priority": { "$ref": "#/$defs/priority" },
+        "dedupe_key": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dedupe_window_seconds": { "type": "integer", "minimum": 0, "maximum": 604800 },
+        "subject_reference": { "type": ["string", "null"], "maxLength": 256 },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "template": {
+      "description": "The platform's rendering contract for one intent. Body and subject are message keys resolved per locale, so a template registered by a product cannot smuggle a locale-specific string past the catalogue. `required_parameters` is checked at publish time, which turns a missing placeholder into a refused intent rather than a delivered message containing a brace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template_key",
+        "owner",
+        "product_id",
+        "subject_key",
+        "body_key",
+        "required_parameters",
+        "allowed_channels",
+        "default_priority",
+        "revision"
+      ],
+      "properties": {
+        "template_key": { "$ref": "#/$defs/messageKey" },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "subject_key": { "$ref": "#/$defs/messageKey" },
+        "body_key": { "$ref": "#/$defs/messageKey" },
+        "required_parameters": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" }
+        },
+        "allowed_channels": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/channel" }
+        },
+        "default_priority": { "$ref": "#/$defs/priority" },
+        "category": { "type": ["string", "null"], "maxLength": 64 },
+        "revision": { "$ref": "#/$defs/revision" },
+        "bindings": {
+          "description": "Locale bindings, keyed by locale. Optional: a template registered before this field existed still answers, and a delivery whose locale has no binding falls back to the base subject_key/body_key. A binding whose locale the deployment does not render is refused with `locale_not_supported` rather than stored and silently ignored.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(de|en)$": { "$ref": "#/$defs/localeBinding" }
+          }
+        }
+      }
+    },
+
+    "preference": {
+      "description": "One person's answer for one category on one channel. `security` priority ignores this by contract, not by a caller remembering to check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor_id", "company_id", "channel", "category", "enabled", "revision"],
+      "properties": {
+        "actor_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "channel": { "$ref": "#/$defs/channel" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "enabled": { "type": "boolean" },
+        "quiet_hours_start": { "type": ["integer", "null"], "minimum": 0, "maximum": 23 },
+        "quiet_hours_end": { "type": ["integer", "null"], "minimum": 0, "maximum": 23 },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "deliveryState": {
+      "description": "`suppressed` is not `failed`: a notification a preference declined was handled correctly and must not be retried. `dead_letter` is terminal and visible — the queue stops, the record stays.",
+      "enum": ["queued", "sending", "delivered", "failed", "retrying", "suppressed", "dead_letter"]
+    },
+
+    "deliveryAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "started_at", "outcome"],
+      "properties": {
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "completed_at": { "type": ["string", "null"] },
+        "outcome": { "enum": ["delivered", "retryable_error", "permanent_error", "timeout"] },
+        "provider_receipt_id": { "type": ["string", "null"], "maxLength": 256 },
+        "reason": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "delivery_id",
+        "intent_id",
+        "company_id",
+        "recipient_id",
+        "channel",
+        "locale",
+        "state",
+        "attempts",
+        "created_at"
+      ],
+      "properties": {
+        "delivery_id": { "$ref": "#/$defs/id" },
+        "intent_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "recipient_id": { "$ref": "#/$defs/id" },
+        "channel": { "$ref": "#/$defs/channel" },
+        "locale": { "$ref": "#/$defs/locale" },
+        "state": { "$ref": "#/$defs/deliveryState" },
+        "attempts": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/deliveryAttempt" }
+        },
+        "suppressed_reason": {
+          "type": ["string", "null"],
+          "maxLength": 64
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "settled_at": { "type": ["string", "null"] },
+        "read_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "publishVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "reason_code"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "reason_code": {
+          "enum": [
+            "queued",
+            "duplicate_suppressed",
+            "unknown_template",
+            "parameter_missing",
+            "channel_not_allowed",
+            "no_recipients",
+            "wrong_company",
+            "expired"
+          ]
+        },
+        "intent_id": { "type": ["string", "null"] },
+        "duplicate_of": { "type": ["string", "null"] },
+        "delivery_ids": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 1024,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        }
+      }
+    }
+  }
+}

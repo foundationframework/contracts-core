@@ -1,0 +1,394 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-core-customization/v2",
+  "title": "Ottili Foundation customization draft, preview, publication and rollback",
+  "description": "Blueprint chapters 22 and 46. This promotes `contract://platform/foundation-core-customization/v2` from an owner-hosted surface to a canonical schema so that a tenant's branding is a reviewable, reversible document rather than a settings row. Four rules are structural. First, an override may only name a re-seedable ramp or an allowlisted layout slot: a customization that could reach a semantic colour role, a component's state list or its actions would be a permission change wearing a brand, and chapter 22 says appearance is never permission. Second, a publication carries the validation verdict that admitted it, and that verdict must be a pass — a published record with a failing or absent accessibility verdict is unrepresentable, so no code path can publish around the floor. Third, every publication names the revision it supersedes, which is what makes rollback a restore of a known state rather than an edit that happens to undo one. Fourth, and separately from all three: the entries a person needs in order to hold the platform to account are named in the contract and may not be taken away by a customization. Chapter 50 permits navigation labels and order and forbids hiding legal and security UI; the four codes `navigation_item_hidden`, `navigation_item_duplicated`, `required_topbar_slot_removed` and `topbar_slot_unknown` are how that prohibition is enforced, and they are blocking like every other finding because a guardrail that the thing it guards may switch off is not a guardrail.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "record"],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.foundation.customization/v2"
+    },
+    "record": {
+      "$ref": "#/$defs/customizationRecord"
+    }
+  },
+  "$defs": {
+    "companyId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "actorId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{10,26}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "srgbHex": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+    },
+    "seedOverride": {
+      "description": "A re-seeded ramp. The ramp must be one the design catalogue marks `reseedable`; the validator that admits a draft checks that, because the schema can only require the shape.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ramp", "seed_srgb"],
+      "properties": {
+        "ramp": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*$"
+        },
+        "seed_srgb": {
+          "$ref": "#/$defs/srgbHex"
+        }
+      }
+    },
+    "layoutOverride": {
+      "description": "An allowlisted layout choice. The slot vocabulary is closed here rather than open with a validator, because an open vocabulary would let a future caller write `component_states` into a layout override and have it stored before anything rejected it. `navigation_order` and `topbar_slots` are the two slots whose value is a selection rather than a setting, and therefore the two a customization could use to take something away. Both are validated as closed sets rather than as preferences: naming fewer entries than the platform published is a removal, and removal is what chapter 50 forbids.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "value"],
+      "properties": {
+        "slot": {
+          "enum": [
+            "navigation_variant",
+            "navigation_order",
+            "topbar_slots",
+            "home_pattern",
+            "density_default",
+            "logo_url",
+            "wordmark_key",
+            "favicon_url",
+            "support_url",
+            "footer_links"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      }
+    },
+    "customizationDraft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "draft_id",
+        "company_id",
+        "base_revision",
+        "theme_id",
+        "seeds",
+        "layout",
+        "created_by",
+        "created_at",
+        "content_digest"
+      ],
+      "properties": {
+        "draft_id": {
+          "$ref": "#/$defs/revision"
+        },
+        "company_id": {
+          "$ref": "#/$defs/companyId"
+        },
+        "base_revision": {
+          "description": "The published revision this draft was started from. A draft whose base is no longer current is a conflict, not a silent overwrite.",
+          "$ref": "#/$defs/revision"
+        },
+        "theme_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,32}$"
+        },
+        "seeds": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/seedOverride"
+          }
+        },
+        "layout": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/layoutOverride"
+          }
+        },
+        "created_by": {
+          "$ref": "#/$defs/actorId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "validationFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "detail"],
+      "properties": {
+        "code": {
+          "enum": [
+            "ramp_not_reseedable",
+            "ramp_unknown",
+            "seed_unparseable",
+            "contrast_below_floor",
+            "focus_ring_indistinguishable",
+            "layout_slot_unknown",
+            "layout_value_rejected",
+            "navigation_item_introduced",
+            "navigation_item_hidden",
+            "navigation_item_duplicated",
+            "required_topbar_slot_removed",
+            "topbar_slot_unknown",
+            "base_revision_stale",
+            "theme_unknown",
+            "url_scheme_rejected",
+            "message_key_unknown"
+          ]
+        },
+        "severity": {
+          "description": "`blocking` refuses the publication. There is no `warning` that a caller may override: an accessibility floor that a caller can wave through is not a floor.",
+          "enum": ["blocking"]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "measured_ratio": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 21
+        },
+        "required_ratio": {
+          "type": ["number", "null"],
+          "minimum": 1,
+          "maximum": 21
+        }
+      }
+    },
+    "validationVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft_digest", "verdict", "findings", "checked_pairs", "checked_at"],
+      "properties": {
+        "draft_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "verdict": {
+          "enum": ["pass", "fail"]
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/validationFinding"
+          }
+        },
+        "checked_pairs": {
+          "description": "How many colour pairs the contrast floor was measured over. A verdict with zero measured pairs is a verdict that measured nothing, and the gate refuses it.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "checked_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "previewRecord": {
+      "description": "A rendered but unpublished draft. Bound to one company and one actor and given an expiry, because a preview link that outlives its review is an unreviewed publication with extra steps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preview_id",
+        "draft_id",
+        "company_id",
+        "actor_id",
+        "draft_digest",
+        "issued_at",
+        "expires_at"
+      ],
+      "properties": {
+        "preview_id": {
+          "$ref": "#/$defs/revision"
+        },
+        "draft_id": {
+          "$ref": "#/$defs/revision"
+        },
+        "company_id": {
+          "$ref": "#/$defs/companyId"
+        },
+        "actor_id": {
+          "$ref": "#/$defs/actorId"
+        },
+        "draft_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "issued_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "company_id",
+        "draft_id",
+        "supersedes",
+        "validation",
+        "published_by",
+        "published_at",
+        "content_digest"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "company_id": {
+          "$ref": "#/$defs/companyId"
+        },
+        "draft_id": {
+          "$ref": "#/$defs/revision"
+        },
+        "supersedes": {
+          "description": "The revision this one replaces. `null` only for the first publication a company ever makes.",
+          "type": ["string", "null"],
+          "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{10,26}$"
+        },
+        "validation": {
+          "$ref": "#/$defs/passingVerdict"
+        },
+        "published_by": {
+          "$ref": "#/$defs/actorId"
+        },
+        "published_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "passingVerdict": {
+      "description": "A validation verdict narrowed to `pass`. Publication references this profile rather than the open verdict, so a failing verdict cannot be attached to a publication at all.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/validationVerdict"
+        },
+        {
+          "type": "object",
+          "required": ["verdict"],
+          "properties": {
+            "verdict": {
+              "const": "pass"
+            }
+          }
+        }
+      ]
+    },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rollback_id",
+        "company_id",
+        "from_revision",
+        "to_revision",
+        "reason",
+        "performed_by",
+        "performed_at"
+      ],
+      "properties": {
+        "rollback_id": {
+          "$ref": "#/$defs/revision"
+        },
+        "company_id": {
+          "$ref": "#/$defs/companyId"
+        },
+        "from_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "to_revision": {
+          "description": "A revision that was published before. Rollback restores; it never synthesises a state nobody reviewed.",
+          "$ref": "#/$defs/revision"
+        },
+        "reason": {
+          "enum": [
+            "operator_request",
+            "accessibility_regression",
+            "brand_error",
+            "incident",
+            "legal_request"
+          ]
+        },
+        "performed_by": {
+          "$ref": "#/$defs/actorId"
+        },
+        "performed_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "customizationRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "current_revision", "publications"],
+      "properties": {
+        "company_id": {
+          "$ref": "#/$defs/companyId"
+        },
+        "current_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "drafts": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/customizationDraft"
+          }
+        },
+        "previews": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/previewRecord"
+          }
+        },
+        "publications": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/publication"
+          }
+        },
+        "rollbacks": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/rollback"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/files/v2",
+  "title": "Ottili files — metadata, versions, object lifecycle, upload sessions, scanning, access and retention",
+  "description": "Blueprint chapters 30 and 43. This promotes `contract://platform/files/v2` from an owner-hosted surface to a canonical schema. Four properties are structural rather than conventional. A file's bytes and a file's meaning are separate: this schema owns size, digest, media type, scan state and access, and has no member in which a product could record what the file is *for* — that belongs to the product's own contribution. An object reference is a port address, never a URL: the store is named and the key is opaque, so swapping S3 for a filesystem changes a driver and not a contract. A version is immutable once complete: the digest is part of the identity, so \"the same version with different bytes\" is unrepresentable. And a download is a grant with an expiry, a single subject and a nonce, so a signed URL that leaks is a leak of one use rather than of the file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "file"],
+  "properties": {
+    "schema_version": { "const": "ottili.files/v2" },
+    "file": { "$ref": "#/$defs/fileRecord" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+
+    "mediaType": {
+      "description": "The media type the platform *determined*, not the one the client claimed. `initiateUpload` carries a declared type and `completeUpload` carries the sniffed one; a mismatch is a refusal, because a client-supplied content type is the oldest way to get a script served as an image.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$"
+    },
+
+    "objectRef": {
+      "description": "Where the bytes are, as a port address. The store id names a configured driver and the key is opaque to everything above the port — no code outside the store driver may parse it, because a key that is parsed becomes a schema the driver cannot change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store_id", "key", "byte_size"],
+      "properties": {
+        "store_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
+        "key": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "byte_size": { "type": "integer", "minimum": 0, "maximum": 5497558138880 },
+        "storage_class": { "enum": ["standard", "infrequent", "archive"] }
+      }
+    },
+
+    "scanState": {
+      "description": "The malware verdict, as a state machine rather than a boolean. `pending` is not `clean`: a file that has not been scanned may not be downloaded, and the difference between \"scanned and clean\" and \"not scanned yet\" is the whole control. `failed` means the scanner could not decide, which is also not clean.",
+      "enum": ["pending", "scanning", "clean", "infected", "failed", "skipped"]
+    },
+
+    "scanResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "scanner", "scanner_version", "decided_at"],
+      "properties": {
+        "state": { "$ref": "#/$defs/scanState" },
+        "scanner": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "scanner_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "decided_at": { "$ref": "#/$defs/timestamp" },
+        "signature": { "type": ["string", "null"], "maxLength": 256 },
+        "reason": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+
+    "uploadState": {
+      "description": "An upload is a session, not a request. `initiated` reserves an object key and a byte budget; `completed` is the only transition that creates a version, and it is idempotent on the digest. `aborted` and `expired` are terminal and never become `completed`.",
+      "enum": ["initiated", "uploading", "completed", "aborted", "expired"]
+    },
+
+    "uploadSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "file_id",
+        "company_id",
+        "state",
+        "declared_media_type",
+        "declared_byte_size",
+        "object",
+        "created_by",
+        "created_at",
+        "expires_at"
+      ],
+      "properties": {
+        "session_id": { "$ref": "#/$defs/id" },
+        "file_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "state": { "$ref": "#/$defs/uploadState" },
+        "declared_media_type": { "$ref": "#/$defs/mediaType" },
+        "declared_byte_size": { "type": "integer", "minimum": 0, "maximum": 5497558138880 },
+        "object": { "$ref": "#/$defs/objectRef" },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "completed_version": { "type": ["string", "null"] },
+        "abort_reason": { "type": ["string", "null"], "maxLength": 256 }
+      }
+    },
+
+    "fileVersion": {
+      "description": "One immutable set of bytes. `version` counts from 1 within a file and never changes meaning: the digest is part of the record, so re-uploading different bytes produces version n+1 rather than a different version n.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "byte_size",
+        "media_type",
+        "object",
+        "scan",
+        "created_by",
+        "created_at"
+      ],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "byte_size": { "type": "integer", "minimum": 0, "maximum": 5497558138880 },
+        "media_type": { "$ref": "#/$defs/mediaType" },
+        "object": { "$ref": "#/$defs/objectRef" },
+        "scan": { "$ref": "#/$defs/scanResult" },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "quarantined_at": { "type": ["string", "null"] },
+        "released_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "aclSubject": {
+      "description": "Who a grant is for. A grant names a subject *kind* explicitly, so \"everyone in the company\" cannot be written by leaving the subject empty — an absent subject is a validation error, not a wildcard.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["actor", "company", "role", "product", "service"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+
+    "aclGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "permissions", "granted_by", "granted_at"],
+      "properties": {
+        "subject": { "$ref": "#/$defs/aclSubject" },
+        "permissions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": { "enum": ["read", "download", "write", "delete", "share", "administer"] }
+        },
+        "granted_by": { "$ref": "#/$defs/id" },
+        "granted_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "relation": {
+      "description": "What the file is attached to, named by the product that attached it. The platform stores the pointer and never interprets it: `subject_type` is an opaque product string, which is exactly the line that keeps HQ's meaning of an invoice PDF out of the files service.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product_id", "subject_type", "subject_id", "relation", "created_at"],
+      "properties": {
+        "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
+        "subject_type": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subject_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "relation": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "previewState": {
+      "enum": ["none", "pending", "ready", "unsupported", "failed"]
+    },
+
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "$ref": "#/$defs/previewState" },
+        "media_type": { "type": ["string", "null"] },
+        "object": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/objectRef" }] },
+        "width": { "type": ["integer", "null"], "minimum": 1, "maximum": 16384 },
+        "height": { "type": ["integer", "null"], "minimum": 1, "maximum": 16384 },
+        "generated_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "retention": {
+      "description": "How long the file is kept and what stops it being deleted. A legal hold is a separate member from the retention policy on purpose: a hold must survive a policy change, and expressing it as \"retention until the year 9999\" is how holds get silently lifted by a bulk edit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "legal_hold"],
+      "properties": {
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["indefinite", "days_after_creation", "days_after_last_access"] },
+            "days": { "type": ["integer", "null"], "minimum": 1, "maximum": 36525 },
+            "delete_at": { "type": ["string", "null"] }
+          }
+        },
+        "legal_hold": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["held"],
+          "properties": {
+            "held": { "type": "boolean" },
+            "case_id": { "type": ["string", "null"], "maxLength": 128 },
+            "placed_by": { "type": ["string", "null"] },
+            "placed_at": { "type": ["string", "null"] },
+            "reason": { "type": ["string", "null"], "maxLength": 512 }
+          }
+        }
+      }
+    },
+
+    "fileState": {
+      "description": "`quarantined` is reachable from `available` and back, because a scanner can change its mind when its signatures update. `deleted` is soft and `purged` is not: a purged record keeps its identity and its audit trail and has no object behind it.",
+      "enum": ["draft", "available", "quarantined", "deleted", "purged"]
+    },
+
+    "fileRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file_id",
+        "company_id",
+        "state",
+        "name",
+        "current_version",
+        "versions",
+        "acl",
+        "relations",
+        "preview",
+        "retention",
+        "created_by",
+        "created_at",
+        "updated_at",
+        "revision"
+      ],
+      "properties": {
+        "file_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "state": { "$ref": "#/$defs/fileState" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "current_version": { "type": ["integer", "null"], "minimum": 1 },
+        "versions": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/fileVersion" }
+        },
+        "acl": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/aclGrant" }
+        },
+        "relations": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/relation" }
+        },
+        "preview": { "$ref": "#/$defs/preview" },
+        "retention": { "$ref": "#/$defs/retention" },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "deleted_at": { "type": ["string", "null"] },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "downloadGrant": {
+      "description": "A signed download, as a record of what was granted rather than a URL. The nonce makes it single-use, the subject binds it to one actor and the version binds it to specific bytes — a grant issued for version 3 does not serve version 4 after an upload. Everything a verifier needs is here; the URL is an encoding of it, not the authority.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_id",
+        "file_id",
+        "company_id",
+        "version",
+        "subject_id",
+        "nonce",
+        "issued_at",
+        "expires_at",
+        "single_use",
+        "digest"
+      ],
+      "properties": {
+        "grant_id": { "$ref": "#/$defs/id" },
+        "file_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "version": { "type": "integer", "minimum": 1 },
+        "subject_id": { "$ref": "#/$defs/id" },
+        "nonce": { "type": "string", "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$" },
+        "issued_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "single_use": { "type": "boolean" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "redeemed_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "contribution": {
+      "description": "The product contribution API: how a product declares which of its subjects may carry files, and under which constraints. The platform enforces the constraints and never learns what the subject means.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product_id", "subject_type", "max_versions", "allowed_media_types", "owner"],
+      "properties": {
+        "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
+        "subject_type": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "max_versions": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "max_byte_size": { "type": ["integer", "null"], "minimum": 1, "maximum": 5497558138880 },
+        "allowed_media_types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 3, "maxLength": 128 }
+        },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "retention_default": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/retention" }]
+        }
+      }
+    }
+  }
+}

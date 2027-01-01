@@ -1,0 +1,560 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/legal/v2",
+  "title": "Ottili legal — registry, applicability, acceptance, entities, vendors, claims and release gates",
+  "description": "Blueprint chapters 81 and 82 and the whole of LEGAL_COMPLIANCE_AND_GOVERNANCE.md. The vocabularies here are closed on purpose and are taken from that document rather than invented: an applicability value outside `REQUIRED | LIKELY_REQUIRED | CONDITIONAL | OPTIONAL_BEST_PRACTICE | NOT_CURRENTLY_APPLICABLE | NEEDS_LEGAL_REVIEW` is a legal judgement nobody made, and a document status outside `DRAFT → LEGAL_REVIEW → APPROVED → SCHEDULED → EFFECTIVE → SUPERSEDED/WITHDRAWN` is a state no reviewer agreed to. Two properties are load-bearing. A document version is identified by the digest of its bytes, so a record cannot describe bytes other than the ones archived under it. And `source_verified` travels with the version it was imported as: an import can never turn a `false` into an approval, because approval requires an approval record whose evidence is itself verified, and that record is an input to this system rather than something it can produce.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "document"],
+  "properties": {
+    "schema_version": { "const": "ottili.legal/v2" },
+    "document": { "$ref": "#/$defs/legalDocument" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,23}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "locale": { "type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$" },
+
+    "documentStatus": {
+      "description": "The blueprint's state machine, closed. Nothing reaches `EFFECTIVE` without passing `APPROVED`, and nothing reaches `APPROVED` without an approval record — which this system validates and never mints.",
+      "enum": [
+        "DRAFT",
+        "LEGAL_REVIEW",
+        "APPROVED",
+        "SCHEDULED",
+        "EFFECTIVE",
+        "SUPERSEDED",
+        "WITHDRAWN"
+      ]
+    },
+
+    "auditStatus": {
+      "description": "The inventory status a source actually has, from §2 of the legal appendix. `CURRENT` is a statement about the audit, not about approval: a CURRENT document can still be `DRAFT`.",
+      "enum": [
+        "CURRENT",
+        "OUTDATED",
+        "PARTIAL",
+        "DRAFT",
+        "MISSING",
+        "DUPLICATE",
+        "CONFLICTING",
+        "SUPERSEDED"
+      ]
+    },
+
+    "documentType": {
+      "description": "The document kinds §2 of the legal appendix inventories. Closed because each kind has an applicability profile and a canonical route; a product cannot invent a document type and expect the public route generator to know where it goes.",
+      "enum": [
+        "imprint",
+        "terms",
+        "privacy_policy",
+        "dpa",
+        "tom",
+        "subprocessors",
+        "cookies",
+        "acceptable_use",
+        "api_terms",
+        "publisher_agreement",
+        "app_end_user_terms",
+        "sla",
+        "support_policy",
+        "security_policy",
+        "responsible_disclosure",
+        "msa",
+        "order_form",
+        "nda",
+        "beta_terms",
+        "professional_services",
+        "product_schedule",
+        "retention_policy",
+        "incident_procedure",
+        "oss_notices",
+        "data_act_switching",
+        "accessibility_information",
+        "license",
+        "trademark_policy"
+      ]
+    },
+
+    "releaseProfile": {
+      "description": "Blueprint chapter 60. Applicability is per profile because the same product owes different documents at engineering alpha and at enterprise GA.",
+      "enum": [
+        "engineering_alpha",
+        "public_apache_package_alpha",
+        "private_managed_beta",
+        "public_beta_free",
+        "paid",
+        "enterprise_ga"
+      ]
+    },
+
+    "customerType": {
+      "description": "`unresolved` is a real value and a blocking one. The B2B/B2C decision changes checkout, withdrawal, pricing and accessibility duties, and pretending it is decided is the failure §3 of the legal appendix names as a release blocker.",
+      "enum": ["visitor", "b2c", "b2b", "mixed", "unresolved"]
+    },
+
+    "deploymentMode": {
+      "enum": ["local", "managed", "customer_cloud", "self_hosted", "public_web"]
+    },
+
+    "applicabilityStatus": {
+      "description": "§12 of the legal appendix, closed. `NEEDS_LEGAL_REVIEW` is not a soft `OPTIONAL`: it blocks any profile that requires the regime to be decided.",
+      "enum": [
+        "REQUIRED",
+        "LIKELY_REQUIRED",
+        "CONDITIONAL",
+        "OPTIONAL_BEST_PRACTICE",
+        "NOT_CURRENTLY_APPLICABLE",
+        "NEEDS_LEGAL_REVIEW"
+      ]
+    },
+
+    "approvalRecord": {
+      "description": "A human decision, recorded. This system validates one and never creates one: there is no field a service can fill in to make itself the approver. `approver_role` is drawn from the roles §15 names as required human approvers, and `engineering` is deliberately absent from that list.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approval_ref", "approver_id", "approver_role", "approved_at", "evidence_refs"],
+      "properties": {
+        "approval_ref": {
+          "description": "The external record this approval lives in — a signed document, a minuted decision, a ticket. It is a reference precisely because the authority is outside this system.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 256
+        },
+        "approver_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approver_role": {
+          "enum": [
+            "authorized_director",
+            "company_counsel",
+            "privacy_counsel",
+            "dpo",
+            "commercial_counsel",
+            "authorized_business_owner",
+            "ai_legal_risk_approver",
+            "product_owner",
+            "security_lead",
+            "legal_product_approver",
+            "oss_legal_approver",
+            "document_owner",
+            "authorized_legal_approver"
+          ]
+        },
+        "approved_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 3, "maxLength": 512 }
+        }
+      }
+    },
+
+    "applicabilityRule": {
+      "description": "What makes a document apply. An empty array on any dimension means *no* value matches, not every value: a document with no declared products applies to nothing. Fail-closed is the only safe default when the consequence of a wrong match is publishing a contract to somebody it does not govern.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["products", "release_profiles", "customer_types", "regions", "deployment_modes"],
+      "properties": {
+        "products": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "release_profiles": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/releaseProfile" }
+        },
+        "plans": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "customer_types": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/customerType" }
+        },
+        "regions": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "type": "string", "pattern": "^[A-Z]{2}$|^[a-z-]+$" }
+        },
+        "deployment_modes": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/deploymentMode" }
+        },
+        "requires_enabled_app": {
+          "description": "Present when the document applies only because an App is installed — the Marketplace disclosure case.",
+          "type": ["string", "null"],
+          "maxLength": 128
+        }
+      }
+    },
+
+    "legalDocument": {
+      "description": "One version of one document in one locale. The identity is (document_id, version, locale) and the *content* identity is the digest; a record whose digest does not match the archived bytes is not a record of those bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_id",
+        "document_id",
+        "type",
+        "locale",
+        "version",
+        "digest",
+        "byte_length",
+        "status",
+        "audit_status",
+        "source_verified",
+        "owner",
+        "created_at"
+      ],
+      "properties": {
+        "record_id": { "$ref": "#/$defs/id" },
+        "document_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "$ref": "#/$defs/documentType" },
+        "locale": { "$ref": "#/$defs/locale" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "byte_length": { "type": "integer", "minimum": 0 },
+        "status": { "$ref": "#/$defs/documentStatus" },
+        "audit_status": { "$ref": "#/$defs/auditStatus" },
+        "source_verified": {
+          "description": "Whether the source this version came from was confirmed against official records. Every inspected `O/config/legal` file says `false` (LEG-003). It travels with the version and no transition can flip it: a verified version is a *new* version with verified evidence.",
+          "type": "boolean"
+        },
+        "jurisdiction": { "type": ["string", "null"], "maxLength": 64 },
+        "effective_at": { "type": ["string", "null"], "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "published_at": { "type": ["string", "null"], "format": "date-time" },
+        "public_url": { "type": ["string", "null"], "maxLength": 512 },
+        "supersedes_record_id": { "type": ["string", "null"] },
+        "withdrawn_at": { "type": ["string", "null"], "format": "date-time" },
+        "withdrawal_reason": { "type": ["string", "null"], "maxLength": 512 },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "approval": { "oneOf": [{ "$ref": "#/$defs/approvalRecord" }, { "type": "null" }] },
+        "applicability": { "oneOf": [{ "$ref": "#/$defs/applicabilityRule" }, { "type": "null" }] },
+        "source_ref": { "type": ["string", "null"], "maxLength": 512 },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "acceptanceChannel": {
+      "description": "How the acceptance was given. Separate values because §9 requires clickwrap and a signed enterprise document to have explicit precedence links rather than being merged into one record.",
+      "enum": ["web_clickwrap", "api", "signed_document", "order_form", "console_admin", "cli"]
+    },
+
+    "acceptance": {
+      "description": "One acceptance of one exact document version. The digest is stored, not derived: coverage is decided by comparing this digest against the digest that is effective now, so a superseded document invalidates coverage without anybody running an invalidation step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acceptance_id",
+        "actor_id",
+        "company_id",
+        "record_id",
+        "document_id",
+        "version",
+        "digest",
+        "locale",
+        "channel",
+        "accepted_at",
+        "authority_basis",
+        "policy_revision",
+        "receipt_digest"
+      ],
+      "properties": {
+        "acceptance_id": { "$ref": "#/$defs/id" },
+        "actor_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "company_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "record_id": { "$ref": "#/$defs/id" },
+        "document_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "locale": { "$ref": "#/$defs/locale" },
+        "channel": { "$ref": "#/$defs/acceptanceChannel" },
+        "bundle_id": { "type": ["string", "null"], "maxLength": 128 },
+        "accepted_at": { "$ref": "#/$defs/timestamp" },
+        "authority_basis": {
+          "description": "What made this actor able to bind this company. `self` is an individual acting for themselves; the others are asserted and policy-checked representation. It never implies authority for a separately signed enterprise document.",
+          "enum": [
+            "self",
+            "company_admin_representation",
+            "signed_authority",
+            "order_form_signatory"
+          ]
+        },
+        "policy_revision": {
+          "type": "string",
+          "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+        },
+        "ip_evidence_ref": { "type": ["string", "null"], "maxLength": 256 },
+        "receipt_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+
+    "legalEntity": {
+      "description": "A corporate fact, with the evidence that establishes it. `UNKNOWN` is representable and blocking: §1 is explicit that it is not permission to infer an entity from branding.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity_id", "role", "status", "evidence_refs", "valid_from"],
+      "properties": {
+        "entity_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "legal_name": { "type": ["string", "null"], "maxLength": 256 },
+        "legal_form": { "type": ["string", "null"], "maxLength": 64 },
+        "register_id": { "type": ["string", "null"], "maxLength": 64 },
+        "vat_id": { "type": ["string", "null"], "maxLength": 64 },
+        "address": { "type": ["string", "null"], "maxLength": 512 },
+        "role": {
+          "enum": [
+            "contracting",
+            "billing",
+            "controller",
+            "processor",
+            "support",
+            "licensor",
+            "operator"
+          ]
+        },
+        "product_scope": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "status": {
+          "enum": ["VERIFIED", "UNKNOWN", "CONFLICTING", "PARTIAL", "MISSING"]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+        },
+        "valid_from": { "$ref": "#/$defs/date" },
+        "valid_to": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+      }
+    },
+
+    "subprocessor": {
+      "description": "A vendor in the processing chain. `regions` and `transfer_mechanism` are what a public subprocessor list promises; discovery compares real production flows against this set, and a flow that is not a subset is a disclosure that is wrong.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subprocessor_id", "entity_name", "service", "regions", "status"],
+      "properties": {
+        "subprocessor_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_name": { "type": ["string", "null"], "maxLength": 256 },
+        "service": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "purpose": { "type": ["string", "null"], "maxLength": 512 },
+        "regions": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 2, "maxLength": 32 }
+        },
+        "transfer_mechanism": {
+          "enum": ["none_required", "scc", "adequacy", "dpf", "derogation", "UNKNOWN"]
+        },
+        "dpa_ref": { "type": ["string", "null"], "maxLength": 512 },
+        "tia_ref": { "type": ["string", "null"], "maxLength": 512 },
+        "status": {
+          "enum": ["APPROVED", "PENDING_REVIEW", "REJECTED", "UNVERIFIED", "RETIRED"]
+        },
+        "data_classes": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+
+    "complianceClaim": {
+      "description": "A public statement and what backs it. §21: expired or missing evidence automatically suppresses the claim. `CERTIFIED` requires a named external certification record — it can never be inferred from a test count or a code path.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claim_id", "text", "owner", "evidence_state", "scope"],
+      "properties": {
+        "claim_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["products", "regions", "customer_types", "deployment_modes"],
+          "properties": {
+            "products": { "type": "array", "maxItems": 32, "items": { "type": "string" } },
+            "regions": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+            "customer_types": {
+              "type": "array",
+              "maxItems": 8,
+              "items": { "$ref": "#/$defs/customerType" }
+            },
+            "deployment_modes": {
+              "type": "array",
+              "maxItems": 8,
+              "items": { "$ref": "#/$defs/deploymentMode" }
+            }
+          }
+        },
+        "evidence_state": {
+          "enum": ["UNVERIFIED", "READY_FOR_ASSESSMENT", "ASSESSED", "CERTIFIED"]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+        },
+        "certification_record": { "type": ["string", "null"], "maxLength": 512 },
+        "assessed_at": { "type": ["string", "null"], "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "releaseGateId": {
+      "description": "§15's gate architecture, closed. There is no G8 and no per-team variant: a release either satisfies these or names which it does not.",
+      "enum": ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"]
+    },
+
+    "gateOutcome": {
+      "description": "`BLOCKED` is distinct from `FAILED`: a gate whose evidence cannot be reached here has not been evaluated, and recording it as failed would suggest somebody looked.",
+      "enum": ["PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"]
+    },
+
+    "gateEvaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate", "release_profile", "outcome", "reasons", "evaluated_at"],
+      "properties": {
+        "gate": { "$ref": "#/$defs/releaseGateId" },
+        "release_profile": { "$ref": "#/$defs/releaseProfile" },
+        "outcome": { "$ref": "#/$defs/gateOutcome" },
+        "accountable_owner": { "type": ["string", "null"], "maxLength": 128 },
+        "required_human_approver": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "reasons": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+        },
+        "open_debt": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "type": "string", "pattern": "^LEG-[0-9]{3}$" }
+        },
+        "evaluated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "debtRecord": {
+      "description": "§18's register, executable. `MISSING`, `CONFLICTING` and `OUTDATED` cannot be relabelled by adding UI; the only way out is a `resolution_ref` that points at evidence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "finding", "audit_status", "severity", "owner", "gate"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^LEG-[0-9]{3}$" },
+        "finding": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "evidence_ref": { "type": ["string", "null"], "maxLength": 512 },
+        "audit_status": { "$ref": "#/$defs/auditStatus" },
+        "severity": { "enum": ["Critical", "High", "Medium", "Low"] },
+        "products": { "type": "array", "maxItems": 32, "items": { "type": "string" } },
+        "owner": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "gate": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/releaseGateId" }
+        },
+        "due_gate": { "type": ["string", "null"] },
+        "resolution_ref": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+
+    "aiCapability": {
+      "description": "§11. A capability is classified against a concrete intended purpose and release mode. Every field here is a question the AI Act asks; a record missing one cannot be released for a profile that requires it, which is enforced rather than reviewed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability_id",
+        "product",
+        "intended_purpose",
+        "deployment_modes",
+        "ottili_role",
+        "autonomy",
+        "status"
+      ],
+      "properties": {
+        "capability_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "product": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "intended_purpose": { "type": "string", "minLength": 8, "maxLength": 1024 },
+        "deployment_modes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/deploymentMode" }
+        },
+        "model_source": { "type": ["string", "null"], "maxLength": 256 },
+        "provider": { "type": ["string", "null"], "maxLength": 128 },
+        "ottili_role": {
+          "description": "The AI Act role, decided per purpose. `not_ai` exists because §11 is explicit that a deterministic explanation path is outside the AI-system role and must be recorded as such rather than left ambiguous.",
+          "enum": [
+            "provider",
+            "deployer",
+            "downstream_provider",
+            "provider_and_deployer",
+            "not_ai",
+            "UNDECIDED"
+          ]
+        },
+        "risk_classification": {
+          "enum": [
+            "minimal",
+            "limited_risk_transparency",
+            "high_risk",
+            "prohibited",
+            "NEEDS_LEGAL_REVIEW"
+          ]
+        },
+        "data_classes": { "type": "array", "maxItems": 32, "items": { "type": "string" } },
+        "autonomy": { "enum": ["advisory", "assisted_action", "bounded_autonomous"] },
+        "human_oversight": { "type": ["string", "null"], "maxLength": 512 },
+        "evaluation_refs": { "type": "array", "maxItems": 32, "items": { "type": "string" } },
+        "transparency_notice_ref": { "type": ["string", "null"], "maxLength": 512 },
+        "marking_required": { "type": "boolean" },
+        "incident_path_ref": { "type": ["string", "null"], "maxLength": 512 },
+        "status": { "enum": ["DRAFT", "ASSESSED", "APPROVED", "BLOCKED", "WITHDRAWN"] },
+        "approval": { "oneOf": [{ "$ref": "#/$defs/approvalRecord" }, { "type": "null" }] }
+      }
+    },
+
+    "ossComponent": {
+      "description": "§13. `selected_license` is a decision, not a scan result: a dual-licensed component has a chosen option and somebody chose it. `unknown`, `custom` and `prohibited` block the artifact they are in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "selected_license", "scope", "decision"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "selected_license": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "direct": { "type": "boolean" },
+        "scope": { "enum": ["runtime", "dev", "bundled", "server_only"] },
+        "modified": { "type": "boolean" },
+        "notice_required": { "type": "boolean" },
+        "source_offer_required": { "type": "boolean" },
+        "decision": {
+          "enum": ["allowed", "allowed_with_notice", "unknown", "custom", "prohibited"]
+        },
+        "reviewer": { "type": ["string", "null"], "maxLength": 128 },
+        "review_ref": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    }
+  }
+}

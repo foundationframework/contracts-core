@@ -1,0 +1,535 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/approvals/v2",
+  "title": "Ottili approvals \u2014 durable requests, decisions, quorum, expiry, revocation and receipts",
+  "description": "Blueprint chapters 33 and 63. This promotes `contract://platform/approvals/v2` from an owner-hosted surface to a canonical schema. The property the whole mechanism rests on is that an approval authorizes one exact thing: the request carries the digest of the input it approves, the policy revision under which it was decided and the company it belongs to, and the resume check compares all three. An approval whose input changed by one byte no longer matches, which is what makes \"approve the transfer\" unable to become \"approve a different transfer\". Quorum is a count of *distinct* deciders recorded individually rather than a tally, so a second decision by the same actor cannot complete a quorum of two. Expiry and revocation are separate terminal states because they mean different things to an auditor: one is time passing, the other is somebody withdrawing consent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "request"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.approvals/v2"
+    },
+    "request": {
+      "$ref": "#/$defs/approvalRequest"
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "ownerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+    },
+    "requestState": {
+      "description": "`pending` and `granted` are the only states from which anything may proceed, and `granted` proceeds only while the resume check passes. Everything else is terminal. `superseded` exists because an input change must not silently reopen a decision: the old request is closed with a reason a reader can follow to the new one.",
+      "enum": [
+        "pending",
+        "granted",
+        "denied",
+        "expired",
+        "revoked",
+        "superseded",
+        "cancelled"
+      ]
+    },
+    "subject": {
+      "description": "What is being approved, named by the mechanism that asked. `kind` is a closed vocabulary because each kind has a resume path the platform implements; a product cannot invent an approval kind and expect the platform to know how to resume it. Alongside the input digest, `resource_revision` pins the approval to the exact state of the resource it touches: if the resource moves to a different revision after the request, the supplied-digest is no longer what was approved and the grant must not resume.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reference",
+        "input_digest"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "action",
+            "flow_run",
+            "payment",
+            "file_release",
+            "setting_change",
+            "integration_grant",
+            "ai_request"
+          ]
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "input_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "resource_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "summary_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "product_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        }
+      }
+    },
+    "requirement": {
+      "description": "How many distinct deciders are needed and who qualifies. `min_decisions` above one is a quorum; `step_up` requires each decider to have re-authenticated within the window, which is what stops an unattended session from approving anything.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_decisions",
+        "eligible_roles",
+        "step_up"
+      ],
+      "properties": {
+        "min_decisions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "eligible_roles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "step_up": {
+          "type": "boolean"
+        },
+        "step_up_max_age_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 30,
+          "maximum": 3600
+        },
+        "requester_may_decide": {
+          "type": "boolean"
+        },
+        "eligible_actors": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      }
+    },
+    "decision": {
+      "description": "One decider's answer, recorded whole. The step-up challenge id is kept so an auditor can prove the re-authentication happened rather than trusting a boolean that was set by the same code path that needed it to be true.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision_id",
+        "decider_id",
+        "verdict",
+        "decided_at",
+        "policy_revision"
+      ],
+      "properties": {
+        "decision_id": {
+          "$ref": "#/$defs/id"
+        },
+        "decider_id": {
+          "$ref": "#/$defs/id"
+        },
+        "verdict": {
+          "enum": [
+            "grant",
+            "deny"
+          ]
+        },
+        "decided_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "policy_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "step_up_challenge_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1024
+        },
+        "delegated_by": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "revocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revoked_by",
+        "revoked_at",
+        "reason_code"
+      ],
+      "properties": {
+        "revoked_by": {
+          "$ref": "#/$defs/id"
+        },
+        "revoked_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "reason_code": {
+          "enum": [
+            "withdrawn",
+            "input_changed",
+            "policy_changed",
+            "actor_removed",
+            "security_incident",
+            "operator_action"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        }
+      }
+    },
+    "approvalRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "company_id",
+        "state",
+        "subject",
+        "requirement",
+        "requested_by",
+        "requested_at",
+        "expires_at",
+        "policy_revision",
+        "decisions",
+        "revision"
+      ],
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "company_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "$ref": "#/$defs/requestState"
+        },
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "requirement": {
+          "$ref": "#/$defs/requirement"
+        },
+        "requested_by": {
+          "$ref": "#/$defs/id"
+        },
+        "requested_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "policy_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "decisions": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/decision"
+          }
+        },
+        "revocation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/revocation"
+            }
+          ]
+        },
+        "superseded_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settled_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/approvalSnapshot"
+        }
+      }
+    },
+    "receipt": {
+      "description": "The immutable record an approval leaves behind, and the only thing a caller may present as evidence that it happened. It binds the request, the input digest, every decider and the policy revision into one digest of its own, so a receipt that has been edited fails verification rather than reading plausibly.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "request_id",
+        "company_id",
+        "subject",
+        "outcome",
+        "deciders",
+        "policy_revision",
+        "issued_at",
+        "content_digest"
+      ],
+      "properties": {
+        "receipt_id": {
+          "$ref": "#/$defs/id"
+        },
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "company_id": {
+          "$ref": "#/$defs/id"
+        },
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "outcome": {
+          "enum": [
+            "granted",
+            "denied",
+            "expired",
+            "revoked",
+            "cancelled"
+          ]
+        },
+        "deciders": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "policy_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "issued_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "resumeCheck": {
+      "description": "What a caller must present to act on a grant, and what the mechanism compares it against. Every member is compared; a caller that supplies only the request id is asking the mechanism to trust that nothing changed, which is the failure this record exists to prevent. When the request was bound to a `resource_revision`, the check must name the same revision or the grant refuses with `resource_changed`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "company_id",
+        "input_digest",
+        "policy_revision"
+      ],
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "company_id": {
+          "$ref": "#/$defs/id"
+        },
+        "input_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "policy_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "resource_revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "resumeVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed",
+        "reason_code"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "reason_code": {
+          "enum": [
+            "granted",
+            "not_found",
+            "wrong_company",
+            "not_granted",
+            "input_changed",
+            "resource_changed",
+            "policy_changed",
+            "expired",
+            "revoked",
+            "already_consumed"
+          ]
+        },
+        "receipt_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "The approval request's terminal state at resume time (same requestState vocabulary). Optional and additive: absent on legacy producers; execution-time branching reads state when present and reason_code otherwise.",
+          "$ref": "#/$defs/requestState"
+        }
+      }
+    },
+    "approvalSnapshot": {
+      "description": "The projection of the decision trail a caller reads when it acts on a grant. It is derived from the recorded decisions rather than stored separately, so a receipt and its snapshot can never drift: the deciders are the same set, and the content digest binds the set to this request at this instant. `quorum_reached` is the answer to the question the snapshot exists to carry \u2014 has this two-step request been answered, or is it still open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deciders",
+        "quorum_reached",
+        "content_digest"
+      ],
+      "properties": {
+        "deciders": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "quorum_reached": {
+          "type": "boolean"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "granted_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "bulkDecision": {
+      "description": "One decision call over several requests, all of which must sit under the same policy the decider is eligible for. Bulk exists because a queue of identical two-step requests should not require a round trip per row, but it is narrower than deciding individually: every request id is checked, and one that is unknown, already settled, outside the caller's policy or outside the policy's admitted kinds is a refusal for the whole call rather than a skip.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_ids",
+        "verdict"
+      ],
+      "properties": {
+        "request_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "verdict": {
+          "enum": [
+            "grant",
+            "deny"
+          ]
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1024
+        },
+        "delegated_by": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "bulkVerdict": {
+      "description": "The answer to a bulk decision: the ids that were actually acted on, the state they reached, and whether the call applied at all. `applied` is false when the call was refused outright, in which case `state` is the state the requests were already in and `reason_code` says why.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_ids",
+        "state",
+        "applied"
+      ],
+      "properties": {
+        "request_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "state": {
+          "$ref": "#/$defs/requestState"
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

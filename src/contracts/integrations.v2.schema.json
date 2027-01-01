@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/integrations/v2",
+  "title": "Ottili integrations — outbound provider connections, OAuth lifecycle, credential references and provider callbacks",
+  "description": "Blueprint chapters 35 and 62. This promotes `contract://platform/integrations/v2` from an owner-hosted surface to a canonical schema, and its boundary is as important as its content. What is here: connections a company makes *to* an external provider, the OAuth authorization and callback that establish them, the credential references those connections hold, and the inbound endpoints a provider calls back on for a connection it owns. What is deliberately absent: developer API keys, developer OAuth applications and event-webhook subscriptions. Those belong to the Developer Platform, and a second definition here would be a second authority over the same fact — this schema has no member in which one could be written. The structural property is that no credential value can appear anywhere: every member that could hold one is an `ottili-secret://` reference owned by `platform.security`, and the schema has no free-form string in a credential position.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "connection"],
+  "properties": {
+    "schema_version": { "const": "ottili.integrations/v2" },
+    "connection": { "$ref": "#/$defs/providerConnection" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "secretRef": {
+      "description": "The same grammar `platform/security/v2` defines, restated as a pattern rather than referenced across schemas because a canonical schema may not depend on another canonical schema's internals. `platform.security` remains the authority; this is the shape of the pointer, not a second store.",
+      "type": "string",
+      "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+    },
+    "providerId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[^\\s]*)?$",
+      "maxLength": 2048
+    },
+
+    "authKind": {
+      "description": "How a connection authenticates outbound. `oauth2_authorization_code` is the only kind with a user-facing consent step; the others are configured once. There is no `none`: an unauthenticated outbound call is an egress rule, not an integration.",
+      "enum": [
+        "oauth2_authorization_code",
+        "oauth2_client_credentials",
+        "api_key",
+        "basic",
+        "mtls",
+        "signed_request",
+        "jwt_bearer_assertion",
+        "sigv4"
+      ]
+    },
+
+    "providerProfile": {
+      "description": "The static description of an external provider — its endpoints, the scopes it offers and how it signs callbacks. Registered by the platform, not by a tenant: a tenant that could add a provider could point a connection at any host, which is the egress boundary the allowlist exists to hold.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "display_name",
+        "auth_kind",
+        "scopes",
+        "egress_hosts",
+        "owner",
+        "revision"
+      ],
+      "properties": {
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "auth_kind": { "$ref": "#/$defs/authKind" },
+        "authorization_url": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/httpsUrl" }] },
+        "token_url": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/httpsUrl" }] },
+        "revocation_url": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/httpsUrl" }] },
+        "scopes": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "egress_hosts": {
+          "description": "Every host this provider is allowed to be contacted on. The egress decision is `platform.security`'s; this is the input to it, and a connection to a host that is not here is refused before a request is built.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 253 }
+        },
+        "callback_signature": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/callbackSignatureSpec" }]
+        },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "callbackSignatureSpec": {
+      "description": "How an inbound provider callback proves it came from the provider. There is no `none` and no `optional`: an endpoint that accepts an unsigned callback is an unauthenticated write, and the frozen implementation had exactly that.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "header", "signing_secret_ref", "max_skew_seconds"],
+      "properties": {
+        "algorithm": { "enum": ["hmac_sha256", "hmac_sha512", "ed25519", "rsa_pss_sha256"] },
+        "header": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "timestamp_header": { "type": ["string", "null"], "maxLength": 64 },
+        "signing_secret_ref": { "$ref": "#/$defs/secretRef" },
+        "max_skew_seconds": { "type": "integer", "minimum": 30, "maximum": 900 }
+      }
+    },
+
+    "connectionState": {
+      "description": "`pending_authorization` holds a connection between the redirect and the callback; it carries no credential. `degraded` is a connection whose last refresh failed but whose grant has not been withdrawn — separate from `revoked`, because the recovery is different.",
+      "enum": ["pending_authorization", "active", "degraded", "expired", "revoked", "disabled"]
+    },
+
+    "credentialRef": {
+      "description": "What a connection holds instead of a credential. Both the access and refresh positions are references; there is no member here a token could be pasted into.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["access_ref", "obtained_at"],
+      "properties": {
+        "access_ref": { "$ref": "#/$defs/secretRef" },
+        "refresh_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/secretRef" }] },
+        "obtained_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "type": ["string", "null"] },
+        "rotated_at": { "type": ["string", "null"] },
+        "rotation_generation": { "type": "integer", "minimum": 0, "maximum": 100000 }
+      }
+    },
+
+    "providerConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "company_id",
+        "provider_id",
+        "state",
+        "granted_scopes",
+        "created_by",
+        "created_at",
+        "updated_at",
+        "revision"
+      ],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "state": { "$ref": "#/$defs/connectionState" },
+        "display_name": { "type": ["string", "null"], "maxLength": 128 },
+        "external_account_id": { "type": ["string", "null"], "maxLength": 256 },
+        "granted_scopes": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "credential": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/credentialRef" }] },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "last_used_at": { "type": ["string", "null"] },
+        "last_error": { "type": ["string", "null"], "maxLength": 512 },
+        "revoked_at": { "type": ["string", "null"] },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "authorizationRequest": {
+      "description": "The half of the OAuth dance the platform starts. `state` is single-use and bound to the company and the actor; `code_verifier_ref` is a reference because a verifier held in a row is a credential in a database column.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authorization_id",
+        "connection_id",
+        "company_id",
+        "provider_id",
+        "state",
+        "requested_scopes",
+        "redirect_uri",
+        "initiated_by",
+        "initiated_at",
+        "expires_at"
+      ],
+      "properties": {
+        "authorization_id": { "$ref": "#/$defs/id" },
+        "connection_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "state": { "type": "string", "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{24,64}$" },
+        "code_challenge": { "type": ["string", "null"], "maxLength": 128 },
+        "code_verifier_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/secretRef" }] },
+        "requested_scopes": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "redirect_uri": { "$ref": "#/$defs/httpsUrl" },
+        "initiated_by": { "$ref": "#/$defs/id" },
+        "initiated_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "consumed_at": { "type": ["string", "null"] }
+      }
+    },
+
+    "callbackVerdict": {
+      "description": "The decision an inbound provider callback receives. Every rejection is named, because \"invalid callback\" in a log is not something an operator can act on and the reasons have different responses.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "reason_code"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "reason_code": {
+          "enum": [
+            "accepted",
+            "unknown_provider",
+            "unknown_connection",
+            "signature_missing",
+            "signature_invalid",
+            "timestamp_missing",
+            "timestamp_skewed",
+            "replayed",
+            "connection_revoked",
+            "wrong_company",
+            "payload_too_large"
+          ]
+        },
+        "connection_id": { "type": ["string", "null"] },
+        "delivery_digest": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] }
+      }
+    },
+
+    "scopeCheck": {
+      "description": "Whether a connection may be used for a particular call. Scope escalation is checked at use time and not only at grant time: a provider that widens a token's scope after the fact does not widen what the platform will do with it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connection_id", "required_scopes"],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/id" },
+        "required_scopes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "purpose": { "type": ["string", "null"], "maxLength": 128 }
+      }
+    }
+  }
+}

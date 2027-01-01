@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/entitlements/v2",
+  "title": "Ottili product grants, capability grants, plan limits and entitlement snapshots",
+  "description": "Blueprint chapter 28. An entitlement says the company has been granted or has purchased a capability; it never says an actor may act. The backend is the authority: a snapshot handed to a client is a read model keyed by `revision`, and a stale or forged snapshot cannot widen anything because the decision is taken again on the server. Product-domain rights stay with their product owners — this contract carries the vocabulary and the grant state, not HQ, LD3 or Rooke semantics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "snapshot"],
+  "properties": {
+    "schema_version": { "const": "ottili.entitlements/v2" },
+    "snapshot": { "$ref": "#/$defs/entitlementSnapshot" }
+  },
+  "$defs": {
+    "subjectId": {
+      "type": "string",
+      "pattern": "^usr_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{20,32}$"
+    },
+    "canonicalId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "productId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "capabilityId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+    "revisionId": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "grantState": {
+      "description": "`trial` is a grant with an expiry, not a separate permission model. `suspended` keeps the record and withdraws the right, which is what makes a billing lapse reversible without losing history.",
+      "enum": ["granted", "trial", "expired", "suspended", "denied", "member_granted", "member_revoked"]
+    },
+    "grantSource": {
+      "enum": ["purchase", "trial", "operator", "migration", "bundled"]
+    },
+    "reasonCode": {
+      "enum": [
+        "granted",
+        "product_not_granted",
+        "product_expired",
+        "product_suspended",
+        "capability_not_granted",
+        "capability_expired",
+        "capability_not_in_product",
+        "limit_exceeded",
+        "company_unknown",
+        "unknown_product",
+        "unknown_capability",
+        "snapshot_revision_stale"
+      ]
+    },
+    "productGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "product_id",
+        "state",
+        "source",
+        "plan_id",
+        "granted_at",
+        "expires_at",
+        "revision"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "product_id": { "$ref": "#/$defs/productId" },
+        "state": { "$ref": "#/$defs/grantState" },
+        "source": { "$ref": "#/$defs/grantSource" },
+        "plan_id": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "revision": { "$ref": "#/$defs/revisionId" }
+      }
+    },
+    "capabilityGrant": {
+      "description": "A capability is always granted *within* a product. A capability grant whose product is not granted is not an entitlement — the evaluation returns `capability_not_in_product` rather than silently allowing it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "product_id",
+        "capability_id",
+        "state",
+        "source",
+        "granted_at",
+        "expires_at",
+        "revision"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "product_id": { "$ref": "#/$defs/productId" },
+        "capability_id": { "$ref": "#/$defs/capabilityId" },
+        "state": { "$ref": "#/$defs/grantState" },
+        "source": { "$ref": "#/$defs/grantSource" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "revision": { "$ref": "#/$defs/revisionId" }
+      }
+    },
+    "planLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "product_id", "limit_key", "limit_value", "period", "revision"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "product_id": { "$ref": "#/$defs/productId" },
+        "limit_key": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "limit_value": { "type": "integer", "minimum": 0 },
+        "period": { "enum": ["total", "daily", "monthly"] },
+        "revision": { "$ref": "#/$defs/revisionId" }
+      }
+    },
+    "memberProductGrant": {
+      "description": "A product right granted to a specific member of a company, as distinct from the company-level productGrant. The member grant is an override on the company grant: it never widens a right the company does not hold, and the decision service re-derives the effective right from both rows on every call (ch.12 — the company grant is the authority, the member grant is the per-actor refinement).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "subject_id",
+        "product_id",
+        "state",
+        "source",
+        "granted_by",
+        "granted_at",
+        "revoked_at",
+        "revision"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "subject_id": { "$ref": "#/$defs/subjectId" },
+        "product_id": { "$ref": "#/$defs/productId" },
+        "state": { "enum": ["member_granted", "member_revoked"] },
+        "source": { "enum": ["operator", "migration", "bundled"] },
+        "granted_by": { "$ref": "#/$defs/subjectId" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "revoked_at": { "type": ["string", "null"], "format": "date-time" },
+        "revision": { "$ref": "#/$defs/revisionId" }
+      }
+    },
+    "entitlementSnapshot": {
+      "description": "The company's effective entitlements at one revision. Consumers key caches by `revision`; a decision taken against an older revision is refused with `snapshot_revision_stale` rather than honoured.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "revision", "generated_at", "products", "member_grants", "capabilities", "limits"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "revision": { "$ref": "#/$defs/revisionId" },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "products": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/productGrant" }
+        },
+        "member_grants": {
+          "description": "Per-member product overrides for this company. Empty when no member carries a product right beyond the company grant; consumers that do not read this field must not branch on its absence.",
+          "type": "array",
+          "maxItems": 4096,
+          "items": { "$ref": "#/$defs/memberProductGrant" }
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/capabilityGrant" }
+        },
+        "limits": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/planLimit" } }
+      }
+    },
+    "entitlementDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "product_id",
+        "capability_id",
+        "entitled",
+        "reason_code",
+        "revision",
+        "decided_at"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "product_id": { "$ref": "#/$defs/productId" },
+        "capability_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+        },
+        "entitled": { "type": "boolean" },
+        "reason_code": { "$ref": "#/$defs/reasonCode" },
+        "revision": { "$ref": "#/$defs/revisionId" },
+        "decided_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/developer-portal/v2",
+  "title": "Ottili Developer Platform — accounts, quotas, API keys, OAuth applications and event-webhook subscriptions",
+  "description": "Blueprint chapters 17, 19, 35 and 62. This promotes `contract://platform/developer-portal/v2` from an owner-hosted surface to a canonical schema and names the single authority over three facts that were previously spread across four frozen implementations: a developer API key, a developer OAuth application, and an event-webhook subscription with its deliveries. The boundary against `platform.integrations` is exact and runs the other way round: integrations owns *outbound* provider connections, their OAuth callbacks and provider credentials, where the platform is the client; this contract owns *inbound* developer clients, where the platform is the authorization server, plus the webhook deliveries the platform sends about its own events. Two properties are structural. There is no member anywhere in this schema that can hold a key, a client secret or a signing secret: `secret_digest` is a digest, `signing_secret_ref` is an `ottili-secret://` reference, and a caller that tries to store a value has nowhere to put it. And `unknown` is a delivery state with no edge to `dead_letter` — a webhook whose connection dropped after the request left may have been received, and burying it in a dead-letter queue tells an integrator it failed when nobody knows.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "api_key"],
+  "properties": {
+    "schema_version": { "const": "ottili.developer-platform/v2" },
+    "api_key": { "$ref": "#/$defs/apiKey" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "secretRef": {
+      "type": "string",
+      "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+    },
+    "scope": {
+      "description": "A permission a developer credential may carry. The grammar is the platform's permission grammar, so a scope is checkable against the policy service rather than being a second vocabulary that drifts from it.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+    },
+    "developerAccount": {
+      "description": "One developer identity inside one company. Company-scoped, because a developer account without a tenant key is an account whose keys can read across tenants.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "company_id",
+        "display_name",
+        "state",
+        "contact_email_digest",
+        "created_at",
+        "revision"
+      ],
+      "properties": {
+        "account_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "state": { "enum": ["active", "suspended", "closed"] },
+        "contact_email_digest": {
+          "description": "A digest, not an address. The developer platform needs to know two accounts are the same person and never needs to read the mailbox; `platform.company` owns the address.",
+          "$ref": "#/$defs/digest"
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "developerQuota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "company_id",
+        "window_seconds",
+        "max_requests",
+        "max_api_keys",
+        "max_oauth_clients",
+        "max_subscriptions"
+      ],
+      "properties": {
+        "account_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "window_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "max_requests": { "type": "integer", "minimum": 0, "maximum": 100000000 },
+        "max_api_keys": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "max_oauth_clients": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "max_subscriptions": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "apiKey": {
+      "description": "The record of a key, never the key. `prefix` is the visible half a support ticket can quote and `secret_digest` the half that proves possession; there is no column a value could be written to. Rotation is two live keys with an overlap window rather than an in-place edit, because an in-place rotation is an outage for every caller that had not redeployed yet.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "account_id",
+        "company_id",
+        "prefix",
+        "secret_digest",
+        "scopes",
+        "state",
+        "created_by",
+        "created_at",
+        "revision"
+      ],
+      "properties": {
+        "key_id": { "$ref": "#/$defs/id" },
+        "account_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "prefix": { "type": "string", "pattern": "^ottk_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8}$" },
+        "secret_digest": { "$ref": "#/$defs/digest" },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/scope" }
+        },
+        "state": { "enum": ["active", "rotating", "revoked", "expired"] },
+        "supersedes_key_id": { "type": ["string", "null"] },
+        "expires_at": { "type": ["string", "null"] },
+        "last_used_at": { "type": ["string", "null"] },
+        "revoked_at": { "type": ["string", "null"] },
+        "revocation_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            null,
+            "operator_revoked",
+            "developer_revoked",
+            "rotation_completed",
+            "account_suspended",
+            "compromise_suspected",
+            "quota_abuse"
+          ]
+        },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "oauthClient": {
+      "description": "A developer application registered against the platform's authorization server. A public client has no secret and must use PKCE — both are checked structurally, because a public client with a secret is a secret published in a mobile binary.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "client_id",
+        "account_id",
+        "company_id",
+        "display_name",
+        "client_type",
+        "redirect_uris",
+        "grant_types",
+        "scopes",
+        "pkce_required",
+        "state",
+        "created_at",
+        "revision"
+      ],
+      "properties": {
+        "client_id": { "$ref": "#/$defs/id" },
+        "account_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "client_type": { "enum": ["confidential", "public"] },
+        "secret_digest": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+        "redirect_uris": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 8, "maxLength": 512 }
+        },
+        "grant_types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "enum": ["authorization_code", "refresh_token", "client_credentials"] }
+        },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/scope" }
+        },
+        "pkce_required": { "type": "boolean" },
+        "state": { "enum": ["active", "suspended", "revoked"] },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "revoked_at": { "type": ["string", "null"] },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "webhookSubscription": {
+      "description": "Where a company wants platform events delivered. The signing secret is a reference resolved by `platform.security` at send time, so the developer platform can sign a payload without ever holding the key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subscription_id",
+        "account_id",
+        "company_id",
+        "endpoint_url",
+        "event_types",
+        "signing_secret_ref",
+        "state",
+        "max_attempts",
+        "created_at",
+        "revision"
+      ],
+      "properties": {
+        "subscription_id": { "$ref": "#/$defs/id" },
+        "account_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "endpoint_url": { "type": "string", "minLength": 8, "maxLength": 512 },
+        "event_types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "signing_secret_ref": { "$ref": "#/$defs/secretRef" },
+        "state": { "enum": ["active", "paused", "disabled"] },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "disabled_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            null,
+            "developer_disabled",
+            "operator_disabled",
+            "repeated_failures",
+            "endpoint_unreachable",
+            "egress_denied",
+            "account_suspended"
+          ]
+        },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "deliveryState": {
+      "description": "`unknown` has no edge to `failed` or `dead_letter`. A request whose connection dropped after the bytes left may have been received exactly once, and a redelivery on that assumption is the duplicate an integrator's ledger cannot tell from a real second event.",
+      "enum": ["pending", "in_flight", "delivered", "failed", "unknown", "dead_letter"]
+    },
+    "webhookDelivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "delivery_id",
+        "subscription_id",
+        "company_id",
+        "event_id",
+        "event_type",
+        "attempt",
+        "state",
+        "idempotency_key",
+        "payload_digest",
+        "scheduled_for",
+        "content_digest"
+      ],
+      "properties": {
+        "delivery_id": { "$ref": "#/$defs/id" },
+        "subscription_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "event_type": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "state": { "$ref": "#/$defs/deliveryState" },
+        "idempotency_key": {
+          "description": "Derived from (subscription, event) and never from the attempt, so every retry carries the key the first attempt carried and a receiver can deduplicate.",
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "payload_digest": { "$ref": "#/$defs/digest" },
+        "signature": { "type": ["string", "null"], "maxLength": 256 },
+        "response_status": { "type": ["integer", "null"], "minimum": 100, "maximum": 599 },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "scheduled_for": { "$ref": "#/$defs/timestamp" },
+        "delivered_at": { "type": ["string", "null"] },
+        "content_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "revocation": {
+      "description": "A revocation is its own record, not a state word on the thing revoked. It says who revoked what, when and why, and it survives the subject being deleted — which is exactly the record an incident review needs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revocation_id",
+        "company_id",
+        "subject_kind",
+        "subject_id",
+        "reason_code",
+        "revoked_by",
+        "revoked_at"
+      ],
+      "properties": {
+        "revocation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "subject_kind": { "enum": ["api_key", "oauth_client", "webhook_subscription"] },
+        "subject_id": { "$ref": "#/$defs/id" },
+        "reason_code": {
+          "enum": [
+            "operator_revoked",
+            "developer_revoked",
+            "rotation_completed",
+            "account_suspended",
+            "compromise_suspected",
+            "quota_abuse"
+          ]
+        },
+        "revoked_by": { "$ref": "#/$defs/id" },
+        "revoked_by_owner": { "$ref": "#/$defs/ownerId" },
+        "revoked_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "developerVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "reason_code"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "reason_code": {
+          "enum": [
+            "accepted",
+            "replayed",
+            "wrong_company",
+            "unknown_subject",
+            "account_suspended",
+            "key_revoked",
+            "key_expired",
+            "scope_missing",
+            "quota_exceeded",
+            "redirect_uri_invalid",
+            "public_client_secret",
+            "pkce_required",
+            "endpoint_not_https",
+            "egress_denied",
+            "subscription_disabled",
+            "unknown_event_type",
+            "secret_value_supplied"
+          ]
+        },
+        "record_id": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

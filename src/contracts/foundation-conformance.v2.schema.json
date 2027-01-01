@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-tests/v2",
+  "title": "Ottili Foundation conformance evidence — accessibility, visual, bundle and renderer measurements",
+  "description": "Blueprint chapters 47-50 and 58. This promotes `contract://platform/foundation-tests/v2` from an owner-hosted surface to a canonical schema so that an accessibility, visual or performance claim is a measurement with an environment attached rather than a sentence in a report. Four rules are structural. First, an accessibility result names the engine, its version and how many rules actually ran: a run over zero rules is not a pass, and the schema makes the count mandatory so the gate can refuse it. Second, a visual baseline binds the environment it was captured in — browser build, viewport, device pixel ratio, colour scheme and font stack — because a screenshot compared across two environments measures the environment. Third, a bundle measurement states whether it came from a production build; a development bundle under budget proves nothing about what ships. Fourth, a renderer spike carries `MEASURED`, `NOT_RUN` or `BLOCKED` with a reason, and an unmeasured platform is never reported as a pass.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run"],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.foundation.conformance/v2"
+    },
+    "run": {
+      "$ref": "#/$defs/conformanceRun"
+    }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "measurementState": {
+      "description": "The same three-valued vocabulary the transport spike uses. Absence of a measurement is recorded, never omitted, because an omitted platform reads as a platform that passed.",
+      "enum": ["MEASURED", "NOT_RUN", "BLOCKED"]
+    },
+    "browserEnvironment": {
+      "description": "Everything that can move a pixel. Two screenshots are only comparable when every member of this record is equal, and the comparison says so rather than assuming it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "engine_version",
+        "platform",
+        "viewport_width",
+        "viewport_height",
+        "device_pixel_ratio",
+        "color_scheme",
+        "reduced_motion",
+        "font_stack_digest"
+      ],
+      "properties": {
+        "engine": {
+          "enum": ["chromium", "firefox", "webkit"]
+        },
+        "engine_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "platform": {
+          "enum": ["linux-x86_64", "linux-arm64", "darwin-arm64", "darwin-x86_64", "win32-x86_64"]
+        },
+        "viewport_width": {
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 4096
+        },
+        "viewport_height": {
+          "type": "integer",
+          "minimum": 320,
+          "maximum": 4096
+        },
+        "device_pixel_ratio": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "color_scheme": {
+          "enum": ["light", "dark"]
+        },
+        "reduced_motion": {
+          "type": "boolean"
+        },
+        "font_stack_digest": {
+          "description": "Digest over the fonts the page is allowed to use. A baseline captured with a different font stack is a different baseline, and this is what makes that detectable instead of mysterious.",
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "axeViolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "impact", "nodes", "help"],
+      "properties": {
+        "rule_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "impact": {
+          "enum": ["minor", "moderate", "serious", "critical"]
+        },
+        "nodes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "help": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        }
+      }
+    },
+    "accessibilityResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixture_id",
+        "engine",
+        "engine_version",
+        "rules_run",
+        "violations",
+        "incomplete",
+        "environment"
+      ],
+      "properties": {
+        "fixture_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "engine": {
+          "const": "axe-core"
+        },
+        "engine_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "rules_run": {
+          "description": "How many rules the engine actually evaluated. Zero is a failure of the harness, not a clean page.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "violations": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/axeViolation"
+          }
+        },
+        "incomplete": {
+          "description": "Checks the engine could not decide. Counted rather than discarded: an undecided contrast check on a gradient is not a pass.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment": {
+          "$ref": "#/$defs/browserEnvironment"
+        }
+      }
+    },
+    "keyboardStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chord", "expected_focus", "actual_focus"],
+      "properties": {
+        "chord": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "expected_focus": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "actual_focus": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "keyboardTrace": {
+      "description": "A recorded keyboard journey through one fixture. `restored_to` is separate from the last step because escape must return focus to what opened the surface, and a trace that only recorded the last focused element could not tell a restore from a reset.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixture_id", "steps", "trapped", "restored_to"],
+      "properties": {
+        "fixture_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/keyboardStep"
+          }
+        },
+        "trapped": {
+          "type": "boolean"
+        },
+        "restored_to": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        }
+      }
+    },
+    "visualBaseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixture_id", "image_digest", "width", "height", "environment", "approved_at"],
+      "properties": {
+        "fixture_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "image_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "environment": {
+          "$ref": "#/$defs/browserEnvironment"
+        },
+        "approved_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "approved_note": {
+          "description": "Why this baseline is what the product should look like. A baseline accepted with no note is a baseline nobody reviewed.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        }
+      }
+    },
+    "visualComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixture_id",
+        "baseline_digest",
+        "candidate_digest",
+        "differing_pixels",
+        "total_pixels",
+        "verdict"
+      ],
+      "properties": {
+        "fixture_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "baseline_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "candidate_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "differing_pixels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_pixels": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verdict": {
+          "description": "`identical` is the only passing verdict for a deterministic renderer. `changed` requires a reviewed baseline change; `environment_mismatch` means the two captures are not comparable and no verdict about the code is available.",
+          "enum": ["identical", "changed", "environment_mismatch"]
+        }
+      }
+    },
+    "bundleMeasurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry",
+        "production_build",
+        "raw_bytes",
+        "gzip_bytes",
+        "budget_gzip_bytes",
+        "verdict"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "production_build": {
+          "type": "boolean"
+        },
+        "raw_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gzip_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "budget_gzip_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verdict": {
+          "enum": ["within_budget", "over_budget", "not_measured"]
+        }
+      }
+    },
+    "renderBudget": {
+      "description": "A rendering measurement over a large data set. `rows_rendered` next to `rows_total` is what proves virtualisation: a grid that renders all ten thousand rows has not virtualised anything, however fast it was.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixture_id",
+        "rows_total",
+        "rows_rendered",
+        "first_paint_ms",
+        "scroll_frame_p95_ms",
+        "budget_ms",
+        "verdict"
+      ],
+      "properties": {
+        "fixture_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "rows_total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rows_rendered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_paint_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "scroll_frame_p95_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "budget_ms": {
+          "type": "number",
+          "minimum": 1
+        },
+        "verdict": {
+          "enum": ["within_budget", "over_budget", "not_measured"]
+        }
+      }
+    },
+    "tuiEnvironment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "kernel", "terminal", "columns", "rows", "renderer_revision"],
+      "properties": {
+        "platform": {
+          "enum": ["linux-x86_64", "linux-arm64", "darwin-arm64", "darwin-x86_64", "win32-x86_64"]
+        },
+        "kernel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "terminal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 400
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 200
+        },
+        "renderer_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "latencyDistribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples", "p50_ms", "p95_ms", "p99_ms", "max_ms"],
+      "properties": {
+        "samples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "p50_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p95_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p99_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_ms": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "tuiMeasurement": {
+      "description": "One terminal renderer measurement. The raw sample file and the script that reduced it are both digest-bound, so the numbers can be recomputed rather than believed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "measurement_id",
+        "state",
+        "environment",
+        "input_latency",
+        "stream_lines",
+        "stream_duration_ms",
+        "backpressure_drops",
+        "cancellation_honoured",
+        "resize_correct",
+        "unicode_correct",
+        "raw_data_digest",
+        "analysis_script_digest"
+      ],
+      "properties": {
+        "measurement_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "state": {
+          "$ref": "#/$defs/measurementState"
+        },
+        "environment": {
+          "$ref": "#/$defs/tuiEnvironment"
+        },
+        "input_latency": {
+          "$ref": "#/$defs/latencyDistribution"
+        },
+        "stream_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stream_duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "backpressure_drops": {
+          "description": "Lines the renderer dropped rather than buffered without bound. Zero drops with an unbounded buffer is not a better result, it is an unmeasured memory profile — the harness records the buffer ceiling alongside.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "buffer_ceiling_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancellation_honoured": {
+          "type": "boolean"
+        },
+        "resize_correct": {
+          "type": "boolean"
+        },
+        "unicode_correct": {
+          "type": "boolean"
+        },
+        "raw_data_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "analysis_script_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "rendererSpike": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "state", "reason"],
+      "properties": {
+        "platform": {
+          "enum": ["linux-x86_64", "linux-arm64", "darwin-arm64", "darwin-x86_64", "win32-x86_64"]
+        },
+        "state": {
+          "$ref": "#/$defs/measurementState"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "measurement_id": {
+          "type": ["string", "null"],
+          "maxLength": 80
+        }
+      }
+    },
+    "conformanceRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "produced_at",
+        "package_version",
+        "accessibility",
+        "keyboard",
+        "visual",
+        "bundles",
+        "render",
+        "renderer_spikes"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "produced_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "package_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9a-z.]+)?$"
+        },
+        "accessibility": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/accessibilityResult"
+          }
+        },
+        "keyboard": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/keyboardTrace"
+          }
+        },
+        "visual": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/visualComparison"
+          }
+        },
+        "bundles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/bundleMeasurement"
+          }
+        },
+        "render": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/renderBudget"
+          }
+        },
+        "renderer_spikes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/rendererSpike"
+          }
+        },
+        "tui_measurements": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/tuiMeasurement"
+          }
+        }
+      }
+    }
+  }
+}

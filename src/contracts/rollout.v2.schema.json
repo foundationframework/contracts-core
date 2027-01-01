@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/settings-service/v2",
+  "title": "Ottili rollout — typed feature flags, scoped targeting, staged rollout, kill switch and evaluation",
+  "description": "Blueprint chapters 36 and 66. This promotes `contract://platform/settings-service/v2` from an owner-hosted surface to a canonical schema for the one rollout authority. `platform.settings` owns it because R0 assigns the frozen `services/feature_flag_service` there; the Redis owner it replaces is adapted, never given a second write path. Three properties matter. A flag is typed and its variants are declared, so a boolean flag cannot start returning a string. Evaluation is a pure function of the flag revision and the evaluation context and returns the revision it used, which is what makes a stale cache detectable rather than merely suspected. And the kill switch is not a rollout stage at 0 percent: it is a separate member that short-circuits before targeting, so turning something off never depends on the correctness of the targeting rules that are misbehaving.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "flag"],
+  "properties": {
+    "schema_version": { "const": "ottili.rollout/v2" },
+    "flag": { "$ref": "#/$defs/flagDefinition" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+
+    "flagKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,4}$",
+      "maxLength": 128
+    },
+
+    "flagType": { "enum": ["boolean", "string", "integer", "json"] },
+
+    "environment": { "enum": ["development", "staging", "production"] },
+
+    "variant": {
+      "description": "One possible answer. Declared up front so an evaluation can only return something the flag says it can return, and so a consumer can exhaustively handle the values.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+        "value": { "type": ["boolean", "integer", "number", "string", "null"] },
+        "description": { "type": ["string", "null"], "maxLength": 256 }
+      }
+    },
+
+    "targetRule": {
+      "description": "One targeting rule, evaluated in order. `company_ids` is an explicit allowlist and `percentage` is a stable hash bucket over the company id — never over a request, because a per-request bucket makes a company flicker between variants on consecutive page loads.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "variant_key"],
+      "properties": {
+        "rule_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+        "variant_key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+        "company_ids": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 512,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "product_ids": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 32 }
+        },
+        "environments": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/environment" }
+        },
+        "percentage": {
+          "description": "0 to 100, bucketed on the company id and the flag key together. Including the flag key means two flags at 10 percent do not select the same tenth of companies, which is how a staged rollout accidentally becomes a single cohort carrying every experiment.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+
+    "killSwitch": {
+      "description": "Off, immediately, regardless of targeting. Carries who threw it and why, because an operator finding a feature disabled needs to know whether that was deliberate before turning it back on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engaged"],
+      "properties": {
+        "engaged": { "type": "boolean" },
+        "variant_key": { "type": ["string", "null"], "maxLength": 64 },
+        "engaged_by": { "type": ["string", "null"] },
+        "engaged_at": { "type": ["string", "null"] },
+        "reason": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+
+    "flagDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "owner",
+        "flag_type",
+        "variants",
+        "default_variant_key",
+        "rules",
+        "kill_switch",
+        "state",
+        "updated_by",
+        "updated_at",
+        "revision"
+      ],
+      "properties": {
+        "key": { "$ref": "#/$defs/flagKey" },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "description": { "type": ["string", "null"], "maxLength": 512 },
+        "flag_type": { "$ref": "#/$defs/flagType" },
+        "variants": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/variant" }
+        },
+        "default_variant_key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+        "rules": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/targetRule" }
+        },
+        "kill_switch": { "$ref": "#/$defs/killSwitch" },
+        "state": { "enum": ["active", "archived"] },
+        "expires_at": {
+          "description": "When the flag must be gone. A permanent flag is a branch nobody deletes; requiring an expiry makes the cleanup a scheduled fact rather than an intention.",
+          "type": ["string", "null"]
+        },
+        "updated_by": { "$ref": "#/$defs/id" },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+
+    "evaluationContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "environment"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/id" },
+        "environment": { "$ref": "#/$defs/environment" },
+        "product_id": { "type": ["string", "null"], "maxLength": 32 },
+        "actor_id": { "type": ["string", "null"] }
+      }
+    },
+
+    "evaluation": {
+      "description": "The answer and its provenance. `flag_revision` is what makes a stale cache visible: a consumer holding an older revision than the store can be told so, rather than serving an old variant until a TTL happens to expire.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "variant_key", "value", "reason_code", "flag_revision", "evaluated_at"],
+      "properties": {
+        "key": { "$ref": "#/$defs/flagKey" },
+        "variant_key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+        "value": { "type": ["boolean", "integer", "number", "string", "null"] },
+        "reason_code": {
+          "enum": [
+            "kill_switch",
+            "rule_match",
+            "percentage",
+            "default",
+            "unknown_flag",
+            "archived",
+            "expired"
+          ]
+        },
+        "matched_rule_id": { "type": ["string", "null"], "maxLength": 64 },
+        "flag_revision": { "$ref": "#/$defs/revision" },
+        "evaluated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "snapshot": {
+      "description": "What an SDK caches, with the store revision it was taken at. A snapshot older than the store is stale by definition, and the SDK compares revisions rather than guessing from a clock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store_revision", "taken_at", "flags"],
+      "properties": {
+        "store_revision": { "$ref": "#/$defs/revision" },
+        "taken_at": { "$ref": "#/$defs/timestamp" },
+        "flags": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 4096,
+          "items": { "$ref": "#/$defs/flagDefinition" }
+        }
+      }
+    }
+  }
+}

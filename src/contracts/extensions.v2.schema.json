@@ -1,0 +1,549 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/extensions/v2",
+  "title": "Ottili Extension Runtime — publisher keys, contributions, installation lifecycle, consent and isolation",
+  "description": "Blueprint chapters 20-23, 33, 55, 62 and 63. This promotes `contract://platform/extensions-package/v2` from an owner-hosted package to a canonical schema and gives `platform.extensions` one authority over the facts a tenant install is made of. It is deliberately not the Marketplace: a listing, its review, its commercial metadata and its refund live in `contract://platform/registry/v2`, and neither state machine can move the other. Three properties are structural rather than enforced by convention. The contribution vocabulary is closed and every member names exactly one owning registry, so an unrecognised contribution has nowhere to be recorded rather than being ignored. There is no member anywhere in this schema that can hold a granted permission the request did not contain: a grant carries the requested set it was cut from, and `grantFindings` refuses the difference. And a publisher key's `state` has no member between `active` and `revoked` that a tenant enablement could be read out of — revocation is a fact about the key, and it dominates every installation that binds to it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "installation"],
+  "properties": {
+    "schema_version": { "const": "ottili.extension/v2" },
+    "installation": { "$ref": "#/$defs/installation" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "publisherId": { "type": "string", "pattern": "^pub_[a-z0-9][a-z0-9_-]{2,62}$" },
+    "appId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "permission": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" },
+    "httpsOrigin": {
+      "type": "string",
+      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$" },
+
+    "publisherKey": {
+      "description": "A publisher's versioned signing key. Chapter 21: publisher identity binds to a versioned signing key and a revoked key immediately dominates tenant state. `rotating` is an overlap window in which the key still verifies but no longer signs; there is no state in which a key verifies *because* nothing revoked it yet.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "publisher_id",
+        "algorithm",
+        "public_key",
+        "state",
+        "not_before",
+        "created_at"
+      ],
+      "properties": {
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "algorithm": { "const": "ed25519" },
+        "public_key": {
+          "description": "SPKI PEM. A public half only: this schema has no member a private key could be written into.",
+          "type": "string",
+          "pattern": "^-----BEGIN PUBLIC KEY-----"
+        },
+        "state": { "enum": ["active", "rotating", "revoked"] },
+        "not_before": { "$ref": "#/$defs/timestamp" },
+        "not_after": { "type": ["string", "null"], "format": "date-time" },
+        "revoked_at": { "type": ["string", "null"], "format": "date-time" },
+        "revocation_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            "compromise",
+            "rotation_completed",
+            "publisher_suspended",
+            "agreement_terminated",
+            "advisory_remediation",
+            null
+          ]
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "contributionType": {
+      "description": "Chapter 21's closed contribution vocabulary. Thirteen members, each with exactly one owning registry in `contributionOwner`. A type outside this enum is a validation error rather than an extension point.",
+      "enum": [
+        "route",
+        "navigation",
+        "command",
+        "action",
+        "ai_tool",
+        "widget",
+        "record_section",
+        "custom_field",
+        "report",
+        "flow_node",
+        "file_view",
+        "data_adapter",
+        "webhook"
+      ]
+    },
+
+    "contributionOwner": {
+      "description": "The seven registries chapter 21 names as transaction owners. The mapping from type to owner is total and injective per type; `CONTRIBUTION_OWNERS` in the runtime is generated from nothing else.",
+      "enum": [
+        "foundation_registry",
+        "action_registry",
+        "product_app_registry",
+        "flows_node_registry",
+        "files_registry",
+        "data_lifecycle_registry",
+        "developer_platform_registry"
+      ]
+    },
+
+    "contribution": {
+      "description": "One declared contribution, normalised out of the App manifest's per-type arrays. `handler_key` is what the installing transaction looks up: a contribution whose handler is missing aborts the whole activation, so this record is what makes 'exactly one handler per contribution' checkable before any registry is touched.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contribution_id", "type", "owner", "handler_key", "spec_digest"],
+      "properties": {
+        "contribution_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*([._-][a-z0-9]+)*$",
+          "maxLength": 128
+        },
+        "type": { "$ref": "#/$defs/contributionType" },
+        "owner": { "$ref": "#/$defs/contributionOwner" },
+        "handler_key": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "spec_digest": { "$ref": "#/$defs/digest" },
+        "required_permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        }
+      }
+    },
+
+    "installationState": {
+      "description": "Chapter 21's lifecycle, exactly. There is no `rejected` member: a refused review is a decision on the Marketplace review record, and an app version that was refused simply never leaves `human_review`. Putting a rejection here would give the runtime a second opinion about a listing it does not own.",
+      "enum": [
+        "submitted",
+        "automated_review",
+        "human_review",
+        "approved",
+        "signed",
+        "install_pending",
+        "installed_disabled",
+        "enable_pending",
+        "enabled",
+        "update_pending",
+        "rollback_pending",
+        "suspend_pending",
+        "suspended",
+        "reinstatement_review",
+        "uninstall_pending",
+        "data_export_or_retention",
+        "uninstalled",
+        "emergency_suspended"
+      ]
+    },
+
+    "installation": {
+      "description": "One app, one company, one active revision. `active_revision_id` names the installation revision whose contributions are registered; an update never mutates it, it commits a new one and repoints this field, so a rollback is a repoint rather than an undo.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "installation_id",
+        "company_id",
+        "app_id",
+        "app_version",
+        "publisher_id",
+        "trust_tier",
+        "state",
+        "manifest_digest",
+        "bundle_digest",
+        "key_id",
+        "revision",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "installation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "app_id": { "$ref": "#/$defs/appId" },
+        "app_version": { "$ref": "#/$defs/semver" },
+        "publisher_id": { "$ref": "#/$defs/publisherId" },
+        "trust_tier": { "enum": ["first_party", "verified_partner", "third_party"] },
+        "state": { "$ref": "#/$defs/installationState" },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "bundle_digest": { "$ref": "#/$defs/digest" },
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "active_revision_id": { "type": ["string", "null"] },
+        "previous_revision_id": { "type": ["string", "null"] },
+        "suspension_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            "key_revoked",
+            "publisher_suspended",
+            "bundle_suspended",
+            "advisory_deadline_missed",
+            "advisory_emergency",
+            "operator_emergency",
+            "reinstated",
+            null
+          ]
+        },
+        "revision": { "$ref": "#/$defs/revision" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "transitionRequest": {
+      "description": "Every lifecycle move carries the same five things chapter 21 requires, and the schema is what makes them non-optional. `expected_revision` is the optimistic lock; `idempotency_key` is what a retry re-states rather than re-runs; `timeout_ms` bounds a step that talks to a registry; `compensation` names what to undo if a later handler fails.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "installation_id",
+        "to_state",
+        "expected_revision",
+        "actor",
+        "policy",
+        "idempotency_key",
+        "timeout_ms"
+      ],
+      "properties": {
+        "installation_id": { "$ref": "#/$defs/id" },
+        "to_state": { "$ref": "#/$defs/installationState" },
+        "expected_revision": { "$ref": "#/$defs/revision" },
+        "actor": { "$ref": "#/$defs/actor" },
+        "policy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 600000 },
+        "compensation": { "type": ["string", "null"], "maxLength": 128 },
+        "consent_id": { "type": ["string", "null"] },
+        "reason": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+
+    "actor": {
+      "description": "Who moved the lifecycle. `authority` is the permission or operator context that allowed it, never a role name a UI happened to know.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "subject_id", "authority"],
+      "properties": {
+        "kind": { "enum": ["company_admin", "publisher", "reviewer", "operator", "system"] },
+        "subject_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authority": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "operator_context_id": { "type": ["string", "null"] }
+      }
+    },
+
+    "transitionReceipt": {
+      "description": "The durable answer to one transition request. A retry under the same idempotency key returns the stored receipt rather than re-running the step, which is what makes recovery after a crash a read instead of a guess.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "installation_id",
+        "company_id",
+        "from_state",
+        "to_state",
+        "idempotency_key",
+        "outcome",
+        "revision_before",
+        "revision_after",
+        "digest",
+        "at"
+      ],
+      "properties": {
+        "receipt_id": { "$ref": "#/$defs/id" },
+        "installation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "from_state": { "$ref": "#/$defs/installationState" },
+        "to_state": { "$ref": "#/$defs/installationState" },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "outcome": { "enum": ["committed", "compensated", "refused", "timed_out"] },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "revision_before": { "$ref": "#/$defs/revision" },
+        "revision_after": { "$ref": "#/$defs/revision" },
+        "contributions_registered": { "type": "integer", "minimum": 0 },
+        "contributions_compensated": { "type": "integer", "minimum": 0 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "permissionGrant": {
+      "description": "What a company admin actually allowed. `requested` is carried alongside `granted` on purpose: a grant that only stored what was granted cannot be checked against the request it was cut from, and 'never broader than the request' is the one property this record exists to make checkable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_id",
+        "installation_id",
+        "company_id",
+        "requested",
+        "granted",
+        "consent_id",
+        "state",
+        "granted_at"
+      ],
+      "properties": {
+        "grant_id": { "$ref": "#/$defs/id" },
+        "installation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "requested": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        },
+        "granted": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        },
+        "consent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "state": { "enum": ["active", "superseded", "revoked"] },
+        "granted_at": { "$ref": "#/$defs/timestamp" },
+        "revoked_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "consentEvidence": {
+      "description": "Chapter 21 and the legal governance model: consent is transition evidence bound to exact bytes, not a lifecycle state of its own. The digest covers the manifest, the permission set, the disclosure bundle and the policy revision together, so a disclosure edited after the fact no longer matches the consent that was given for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "consent_id",
+        "company_id",
+        "app_id",
+        "app_version",
+        "manifest_digest",
+        "permissions_digest",
+        "disclosure_digest",
+        "policy_revision",
+        "actor",
+        "accepted_at",
+        "digest"
+      ],
+      "properties": {
+        "consent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "company_id": { "$ref": "#/$defs/id" },
+        "app_id": { "$ref": "#/$defs/appId" },
+        "app_version": { "$ref": "#/$defs/semver" },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "permissions_digest": { "$ref": "#/$defs/digest" },
+        "disclosure_digest": { "$ref": "#/$defs/digest" },
+        "policy_revision": { "$ref": "#/$defs/revision" },
+        "actor": { "$ref": "#/$defs/actor" },
+        "accepted_at": { "$ref": "#/$defs/timestamp" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+
+    "scopeChange": {
+      "description": "The classification an update produces. Expansion needs re-consent before the new revision can be enabled; narrowing takes effect immediately, because a permission nobody asked for any more must not survive until the admin next visits a screen.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expanded", "narrowed", "requires_reconsent", "effective_immediately"],
+      "properties": {
+        "expanded": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        },
+        "narrowed": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        },
+        "requires_reconsent": { "type": "boolean" },
+        "effective_immediately": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/permission" }
+        }
+      }
+    },
+
+    "bridgeMessage": {
+      "description": "The `ottili.extension.bridge/v2` envelope. A message is accepted only when the origin, the source window, the protocol, the correlation and the size all match; `bridgeFindings` returns every failure rather than the first, so a publisher debugging a frame is not told one thing at a time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "kind", "correlation_id", "installation_id", "payload"],
+      "properties": {
+        "protocol": { "const": "ottili.extension.bridge/v2" },
+        "kind": { "enum": ["request", "response", "event", "ping"] },
+        "correlation_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "installation_id": { "$ref": "#/$defs/id" },
+        "method": { "type": ["string", "null"], "maxLength": 128 },
+        "payload": { "type": "object" }
+      }
+    },
+
+    "bridgeSession": {
+      "description": "One live frame. The limits are per session because that is the unit a runaway extension is contained in: a size cap alone lets a frame send small messages forever.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "installation_id",
+        "company_id",
+        "frame_origin",
+        "csp",
+        "max_message_bytes",
+        "max_messages_per_minute",
+        "state",
+        "opened_at"
+      ],
+      "properties": {
+        "session_id": { "$ref": "#/$defs/id" },
+        "installation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "frame_origin": { "$ref": "#/$defs/httpsOrigin" },
+        "csp": { "type": "string", "minLength": 32, "maxLength": 1024 },
+        "max_message_bytes": { "type": "integer", "minimum": 1024, "maximum": 262144 },
+        "max_messages_per_minute": { "type": "integer", "minimum": 1, "maximum": 6000 },
+        "state": { "enum": ["open", "terminated"] },
+        "termination_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            "unresponsive",
+            "rate_exceeded",
+            "size_exceeded",
+            "protocol_violation",
+            "installation_disabled",
+            "closed_by_host",
+            null
+          ]
+        },
+        "opened_at": { "$ref": "#/$defs/timestamp" },
+        "terminated_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "egressDecision": {
+      "description": "Whether a request from an extension may leave. The allowlist is the manifest's `network.allowed_origins` and nothing else — not a company setting, not a runtime flag — so an egress destination is reviewable before install rather than discoverable afterwards.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "reason_code", "destination"],
+      "properties": {
+        "allowed": { "type": "boolean" },
+        "reason_code": {
+          "enum": [
+            "allowed",
+            "origin_not_declared",
+            "scheme_not_https",
+            "destination_unparseable",
+            "installation_not_enabled",
+            "managed_runtime_disabled"
+          ]
+        },
+        "destination": { "type": "string", "maxLength": 2048 }
+      }
+    },
+
+    "retentionReceipt": {
+      "description": "What uninstall actually did with the data. `deferred_to_expiry` is an honest outcome: a manifest that declares `delete_after_30d` has not deleted anything on the day of the uninstall, and a receipt that said `completed` would be a lie with a timestamp on it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "installation_id",
+        "company_id",
+        "data_class",
+        "policy",
+        "outcome",
+        "at"
+      ],
+      "properties": {
+        "receipt_id": { "$ref": "#/$defs/id" },
+        "installation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "data_class": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "policy": {
+          "enum": [
+            "delete_immediately",
+            "delete_after_30d",
+            "delete_after_90d",
+            "retain_legal_hold"
+          ]
+        },
+        "outcome": {
+          "enum": ["exported", "deleted", "deferred_to_expiry", "held", "failed"]
+        },
+        "export_digest": { "type": ["string", "null"] },
+        "delete_after": { "type": ["string", "null"], "format": "date-time" },
+        "hold_id": { "type": ["string", "null"] },
+        "record_count": { "type": ["integer", "null"], "minimum": 0 },
+        "at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "runtimeProfile": {
+      "description": "Which execution paths this deployment permits. `managed_code` is `false` and stays `false` until a Cloud sandbox and isolation spike with a failure drill says otherwise; `docs/implementation/spikes/sandbox-isolation.v1.json` is that evidence, and the gate refuses a profile that enables managed code without a MEASURED spike behind it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cross_origin_iframe", "https_webhook", "managed_code", "evidence"],
+      "properties": {
+        "cross_origin_iframe": { "type": "boolean" },
+        "https_webhook": { "type": "boolean" },
+        "managed_code": { "type": "boolean" },
+        "evidence": { "type": ["string", "null"], "maxLength": 256 }
+      }
+    },
+
+    "admissionVerdict": {
+      "description": "Whether a manifest and bundle may be admitted at all. The reason codes are ordered by what a caller can do about them, and signature verification comes before every content comparison: a manifest whose signature does not verify is not evidence of its own contents.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["admitted", "reason_code", "findings"],
+      "properties": {
+        "admitted": { "type": "boolean" },
+        "reason_code": {
+          "enum": [
+            "admitted",
+            "forged_same_origin_mount",
+            "manifest_invalid",
+            "unknown_publisher",
+            "unknown_key",
+            "key_not_yet_valid",
+            "key_expired",
+            "key_revoked",
+            "publisher_suspended",
+            "bundle_suspended",
+            "signature_invalid",
+            "manifest_digest_mismatch",
+            "bundle_digest_mismatch",
+            "incompatible_platform",
+            "contribution_unknown_type",
+            "contribution_handler_missing",
+            "high_risk_permission_unreviewed",
+            "managed_runtime_disabled"
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/finding" }
+        }
+      }
+    },
+
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "path", "detail"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "path": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    }
+  }
+}

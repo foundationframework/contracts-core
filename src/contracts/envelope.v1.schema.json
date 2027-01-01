@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/envelope/v1",
+  "title": "Ottili canonical response envelope",
+  "description": "Blueprint chapter 18. Every 2xx body on an Ottili v2 operation is this envelope. `schema_version` is the wire discriminator: an unknown value is a contract violation, never a best-effort parse. The blueprint's illustrative TypeScript omits it; every other Ottili envelope (bootstrap, product manifest, event) carries one, and the closing gate requires an unknown envelope version to fail closed — see ADR-0006.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "data", "meta"],
+  "properties": {
+    "schema_version": { "const": "ottili.envelope/v1" },
+    "data": {
+      "description": "The operation payload. Its shape is owned by the operation's domain contract, not by this envelope.",
+      "type": ["object", "array", "string", "number", "boolean", "null"]
+    },
+    "meta": { "$ref": "#/$defs/envelopeMeta" }
+  },
+  "$defs": {
+    "envelopeMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "request_id", "trace_id"],
+      "properties": {
+        "contract_version": {
+          "description": "SemVer of the domain contract that produced `data`.",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "contract_id": {
+          "type": ["string", "null"],
+          "pattern": "^contract://[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*/v[0-9]+$"
+        },
+        "request_id": { "$ref": "#/$defs/opaqueId" },
+        "trace_id": { "$ref": "#/$defs/opaqueId" },
+        "revision": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+        "next_cursor": { "type": ["string", "null"], "minLength": 1, "maxLength": 4096 },
+        "has_more": { "type": ["boolean", "null"] }
+      }
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._~-]+$"
+    }
+  }
+}

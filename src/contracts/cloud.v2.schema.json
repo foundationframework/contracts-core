@@ -1,0 +1,737 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/cloud/v2",
+  "title": "Ottili Cloud control plane — environments, immutable releases, deployment plans, workloads, canary verification, rollback and evidence",
+  "description": "Blueprint chapters 61-63, 69 and 87. This promotes `contract://platform/cloud/v2` from an owner-hosted surface to a canonical schema. Cloud is a runtime, never a second registry: there is no product, company, permission or release *record* here, only a binding to one the owning registry already issued. Four properties are structural rather than advisory. First, everything a deployment runs is named by digest — an image reference without `@sha256:` does not satisfy `imageRef`, so a mutable tag cannot be deployed even by a caller that wants to. Second, the mount vocabulary is closed and contains the four shapes that must never appear in a target-path workload — repository, Docker socket, host SSH and mutable checkout — precisely so that a gate can find them by name rather than by reading a compose file. Third, `deploymentState` has no edge from any state into `promoted` that does not pass through `verifying`, and `verificationVerdict` cannot be produced from a workflow result: a pipeline that went green is evidence about the pipeline. Fourth, `unknown` is a first-class deployment state — a deploy that timed out may or may not have placed workloads, and recording it as `failed` invites the retry that doubles them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "deployment"],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.cloud/v2"
+    },
+    "deployment": {
+      "$ref": "#/$defs/deployment"
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "ownerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+    },
+    "secretRef": {
+      "description": "The only shape a credential may take anywhere in this contract. There is no member in this schema that can hold a credential value, so a plaintext token in an environment configuration is unrepresentable rather than merely discouraged.",
+      "type": "string",
+      "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,47}$"
+    },
+    "region": {
+      "description": "A placement region. `global` is a region like any other and never a wildcard that satisfies a narrower requirement — the AI gateway learned that the hard way and the same rule holds for workload placement.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}$"
+    },
+    "imageRef": {
+      "description": "An immutable artifact reference. The digest suffix is required by the pattern: a tag can be moved and a deployment that names one cannot say afterwards what it ran. This is the single most load-bearing pattern in the contract.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._/-]{1,199}@sha256:[0-9a-f]{64}$"
+    },
+    "environmentKind": {
+      "enum": ["development", "test", "staging", "production"]
+    },
+    "environment": {
+      "description": "One deployment target. Company-scoped, because a fleet without a tenant key is a fleet in which one customer's workload can be placed against another's quota.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment_id",
+        "company_id",
+        "name",
+        "kind",
+        "region",
+        "config_revision_id",
+        "state",
+        "owner",
+        "revision"
+      ],
+      "properties": {
+        "environment_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/slug" },
+        "kind": { "$ref": "#/$defs/environmentKind" },
+        "region": { "$ref": "#/$defs/region" },
+        "config_revision_id": { "$ref": "#/$defs/id" },
+        "state": { "enum": ["provisioning", "active", "suspended", "archived"] },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "environmentRevision": {
+      "description": "Declarative environment configuration, versioned. `supersedes` makes the chain explicit so a plan that named revision N is detectably stale once N+1 exists, rather than merely old.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "config_revision_id",
+        "environment_id",
+        "company_id",
+        "settings",
+        "secret_refs",
+        "config_digest",
+        "declared_by",
+        "declared_at"
+      ],
+      "properties": {
+        "config_revision_id": { "$ref": "#/$defs/id" },
+        "environment_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "settings": {
+          "description": "Non-secret configuration only. Anything sensitive is a reference in `secret_refs`.",
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+          "additionalProperties": { "type": "string", "maxLength": 2048 }
+        },
+        "secret_refs": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/secretRef" }
+        },
+        "config_digest": { "$ref": "#/$defs/digest" },
+        "declared_by": { "$ref": "#/$defs/id" },
+        "declared_at": { "$ref": "#/$defs/timestamp" },
+        "supersedes": { "type": ["string", "null"] }
+      }
+    },
+    "releaseBinding": {
+      "description": "A pointer to a release the registry issued, plus the digests it named. Cloud never authors one: `manifest_digest` and every artifact digest are copied from the signed manifest and re-verified before a deployment starts.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "release_id",
+        "manifest_digest",
+        "signature",
+        "artifacts",
+        "issued_by",
+        "bound_at"
+      ],
+      "properties": {
+        "release_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["artifact_id", "kind", "image", "digest"],
+            "properties": {
+              "artifact_id": { "$ref": "#/$defs/slug" },
+              "kind": { "enum": ["container", "package", "static", "migration"] },
+              "image": { "$ref": "#/$defs/imageRef" },
+              "digest": { "$ref": "#/$defs/digest" }
+            }
+          }
+        },
+        "issued_by": { "$ref": "#/$defs/ownerId" },
+        "bound_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "mountKind": {
+      "description": "The closed mount vocabulary. The last four exist so the gate can refuse them by name: a repository mount puts source in a running workload, a Docker socket is root on the host, host SSH is lateral movement, and a mutable checkout means nobody can say what production is running. `oc-quarantine` keeps them representable for the legacy sources that still declare them; no target-path workload may carry one.",
+      "enum": [
+        "config",
+        "ephemeral",
+        "artifact",
+        "secret",
+        "repository",
+        "docker_socket",
+        "host_ssh",
+        "mutable_checkout",
+        "host_path"
+      ]
+    },
+    "mount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_path", "read_only"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/mountKind" },
+        "source": { "type": ["string", "null"], "maxLength": 512 },
+        "target_path": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "read_only": { "type": "boolean" }
+      }
+    },
+    "workloadSpec": {
+      "description": "One runnable unit. Identity is a workload identity reference and never a static credential; egress is an allowlist and never `*`; placement names one region. A spec with no declared limits is refused rather than defaulted, because an unlimited workload is how one tenant takes a node.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload_id",
+        "company_id",
+        "environment_id",
+        "name",
+        "image",
+        "replicas",
+        "resources",
+        "identity",
+        "egress_hosts",
+        "region",
+        "mounts",
+        "credential_ttl_seconds"
+      ],
+      "properties": {
+        "workload_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "environment_id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/slug" },
+        "image": { "$ref": "#/$defs/imageRef" },
+        "replicas": { "type": "integer", "minimum": 0, "maximum": 512 },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu_millis", "memory_mib"],
+          "properties": {
+            "cpu_millis": { "type": "integer", "minimum": 1, "maximum": 128000 },
+            "memory_mib": { "type": "integer", "minimum": 16, "maximum": 1048576 },
+            "ephemeral_storage_mib": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workload_identity_ref", "secret_refs"],
+          "properties": {
+            "workload_identity_ref": {
+              "type": "string",
+              "pattern": "^ottili-workload://[a-z][a-z0-9-]{1,31}/[a-z][a-z0-9_-]{1,63}$"
+            },
+            "secret_refs": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/secretRef" }
+            }
+          }
+        },
+        "egress_hosts": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 253 }
+        },
+        "region": { "$ref": "#/$defs/region" },
+        "mounts": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/mount" } },
+        "credential_ttl_seconds": {
+          "description": "How long a credential issued to this workload lives. Bounded above by the contract itself: a twelve-hour token on a workload nobody watches is a standing credential with extra steps.",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3600
+        },
+        "depends_on": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/slug" }
+        }
+      }
+    },
+    "regionQuota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "region",
+        "max_workloads",
+        "max_replicas",
+        "max_cpu_millis",
+        "max_memory_mib"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/id" },
+        "region": { "$ref": "#/$defs/region" },
+        "max_workloads": { "type": "integer", "minimum": 0, "maximum": 4096 },
+        "max_replicas": { "type": "integer", "minimum": 0, "maximum": 8192 },
+        "max_cpu_millis": { "type": "integer", "minimum": 0 },
+        "max_memory_mib": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cohort": {
+      "description": "One canary step. `share_percent` is the traffic share, `min_observations` the number of measurements below which the step cannot conclude anything — a canary that promotes on two requests measured nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cohort_id", "share_percent", "min_observations", "hold_seconds"],
+      "properties": {
+        "cohort_id": { "$ref": "#/$defs/slug" },
+        "share_percent": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "min_observations": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "hold_seconds": { "type": "integer", "minimum": 0, "maximum": 86400 }
+      }
+    },
+    "deploymentPlan": {
+      "description": "What a deployment intends, frozen. `plan_digest` covers the environment revision, the release binding, every workload spec and the cohort ladder, so an approval bound to it lapses the moment any of them changes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "company_id",
+        "environment_id",
+        "config_revision_id",
+        "release_id",
+        "strategy",
+        "workloads",
+        "cohorts",
+        "requires_approval",
+        "plan_digest",
+        "created_by",
+        "created_at",
+        "expires_at"
+      ],
+      "properties": {
+        "plan_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "environment_id": { "$ref": "#/$defs/id" },
+        "config_revision_id": { "$ref": "#/$defs/id" },
+        "release_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "strategy": { "enum": ["canary", "rolling", "recreate"] },
+        "workloads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/workloadSpec" }
+        },
+        "cohorts": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/cohort" } },
+        "requires_approval": { "type": "boolean" },
+        "plan_digest": { "$ref": "#/$defs/digest" },
+        "created_by": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "deploymentState": {
+      "description": "`unknown` is not a synonym for failed. A deploy call that timed out may have placed workloads, and marking it failed invites the retry that places them twice; it resolves only by reconciling against the fleet under the same idempotency key. There is no edge into `promoted` that does not pass through `verifying`.",
+      "enum": [
+        "planned",
+        "approved",
+        "deploying",
+        "verifying",
+        "promoting",
+        "promoted",
+        "rolling_back",
+        "rolled_back",
+        "failed",
+        "unknown"
+      ]
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deployment_id",
+        "company_id",
+        "environment_id",
+        "plan_id",
+        "plan_digest",
+        "release_id",
+        "state",
+        "idempotency_key",
+        "started_by",
+        "started_at",
+        "revision"
+      ],
+      "properties": {
+        "deployment_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "environment_id": { "$ref": "#/$defs/id" },
+        "plan_id": { "$ref": "#/$defs/id" },
+        "plan_digest": { "$ref": "#/$defs/digest" },
+        "release_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "state": { "$ref": "#/$defs/deploymentState" },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "approval_receipt_id": { "type": ["string", "null"] },
+        "active_cohort_id": { "type": ["string", "null"] },
+        "started_by": { "$ref": "#/$defs/id" },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "finished_at": { "type": ["string", "null"] },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "verificationVerdict": {
+      "description": "Whether a deployment is healthy, and on what evidence. `unknown` when nothing was measured — a component with no measured objective and no executed journey is unknown, not operational. There is no member here through which a build or workflow result could arrive.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "reason_code",
+        "objectives",
+        "journeys",
+        "observations",
+        "measured_at"
+      ],
+      "properties": {
+        "verdict": { "enum": ["healthy", "unhealthy", "unknown"] },
+        "reason_code": {
+          "enum": [
+            "objectives_met",
+            "objective_breached",
+            "journey_failed",
+            "dependency_unreachable",
+            "insufficient_observations",
+            "not_measured"
+          ]
+        },
+        "objectives": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["objective_id", "attainment_ppm", "target_ppm", "met"],
+            "properties": {
+              "objective_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "attainment_ppm": {
+                "description": "Parts per million, an integer. A fraction here would be unrepresentable: the Ottili RFC 8785 subset refuses non-integer numbers, so an attainment of 0.999 could never appear in a digested evidence bundle. 999900 is three nines and 1000000 is perfect.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "target_ppm": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+              "met": { "type": "boolean" }
+            }
+          }
+        },
+        "journeys": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["journey_id", "outcome"],
+            "properties": {
+              "journey_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "outcome": { "enum": ["passed", "failed", "not_run"] }
+            }
+          }
+        },
+        "observations": { "type": "integer", "minimum": 0 },
+        "measured_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "canaryDecision": {
+      "description": "What to do with the current cohort. `hold` is separate from `continue` because a step that has not gathered `min_observations` has not said anything yet, and treating silence as approval is how a canary becomes a delay.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "reason_code", "cohort_id", "decided_at"],
+      "properties": {
+        "decision": { "enum": ["continue", "hold", "stop", "rollback"] },
+        "reason_code": {
+          "enum": [
+            "objectives_met",
+            "objective_breached",
+            "journey_failed",
+            "insufficient_observations",
+            "emergency_stop",
+            "hold_window_open",
+            "not_measured"
+          ]
+        },
+        "cohort_id": { "type": ["string", "null"] },
+        "decided_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "rollbackManifest": {
+      "description": "What a rollback would restore, written before it runs. It names the release and the environment revision to return to and the image digest per workload, so a rollback is checkable after the fact rather than a claim that something was undone.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rollback_id",
+        "deployment_id",
+        "company_id",
+        "environment_id",
+        "from_release_id",
+        "to_release_id",
+        "to_config_revision_id",
+        "workloads",
+        "reason_code",
+        "manifest_digest",
+        "created_at"
+      ],
+      "properties": {
+        "rollback_id": { "$ref": "#/$defs/id" },
+        "deployment_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "environment_id": { "$ref": "#/$defs/id" },
+        "from_release_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "to_release_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "to_config_revision_id": { "$ref": "#/$defs/id" },
+        "workloads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "image", "replicas"],
+            "properties": {
+              "name": { "$ref": "#/$defs/slug" },
+              "image": { "$ref": "#/$defs/imageRef" },
+              "replicas": { "type": "integer", "minimum": 0, "maximum": 512 }
+            }
+          }
+        },
+        "reason_code": {
+          "enum": [
+            "objective_breached",
+            "journey_failed",
+            "emergency_stop",
+            "deploy_failed",
+            "operator_requested",
+            "verification_unknown"
+          ]
+        },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "deploymentReceipt": {
+      "description": "One durable step outcome. Idempotent on (deployment, step, idempotency key): a retried step re-states its answer instead of adding a second one, which is what lets a recovery run after a crash without inventing history.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "deployment_id",
+        "company_id",
+        "step",
+        "outcome",
+        "idempotency_key",
+        "occurred_at",
+        "content_digest"
+      ],
+      "properties": {
+        "receipt_id": { "$ref": "#/$defs/id" },
+        "deployment_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "step": {
+          "enum": ["plan", "approve", "deploy", "verify", "promote", "rollback", "reconcile"]
+        },
+        "outcome": { "enum": ["succeeded", "failed", "unknown", "refused"] },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "occurred_at": { "$ref": "#/$defs/timestamp" },
+        "content_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "leaseState": {
+      "description": "A managed run's lease over one workload. `unknown` is the honest answer to a release that timed out — the fleet may have torn the workload down after the request left — and it has no edge to `released`: only reconciliation against the fleet resolves it, because reporting a cleanup nobody observed is how a tenant's data stays on a node.",
+      "enum": [
+        "requested",
+        "placed",
+        "ready",
+        "executing",
+        "releasing",
+        "released",
+        "failed",
+        "revoked",
+        "unknown"
+      ]
+    },
+
+    "workloadLease": {
+      "description": "An ephemeral workload held by one consumer run. `run_ref` is opaque: the platform stores it, scopes by it and never interprets it, so there is no column here into which a mission, a goal, a task or a prompt could be written — chapter 8's boundary made structural rather than promised. `cleanup_state` starts `pending` and reaches `verified` only when the fleet says the workload is gone; a lease can be `released` with an `incomplete` cleanup, and that combination is exactly what an operator needs to see.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lease_id",
+        "company_id",
+        "environment_id",
+        "subject_id",
+        "purpose",
+        "run_ref",
+        "region",
+        "state",
+        "cleanup_state",
+        "expires_at",
+        "credential_ttl_seconds",
+        "policy_revision",
+        "scope_epoch",
+        "revision",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "lease_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "environment_id": { "$ref": "#/$defs/id" },
+        "workload_id": { "type": ["string", "null"] },
+        "subject_id": { "$ref": "#/$defs/id" },
+        "purpose": {
+          "description": "Why this lease exists. A closed vocabulary, so a lease taken for one purpose cannot be reused for another by a caller that knows the id.",
+          "enum": ["managed_run"]
+        },
+        "run_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The consumer's own identifier for the work this lease serves. Opaque here."
+        },
+        "region": { "$ref": "#/$defs/region" },
+        "state": { "$ref": "#/$defs/leaseState" },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "cleanup_state": { "enum": ["pending", "verified", "incomplete"] },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "credential_ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 3600 },
+        "policy_revision": { "$ref": "#/$defs/revision" },
+        "scope_epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The company scope epoch this lease was taken under. A company switch moves the epoch; a lease from a previous one is revoked rather than served."
+        },
+        "revision": { "$ref": "#/$defs/revision" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "released_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "leaseReceipt": {
+      "description": "One durable answer per (lease, step, idempotency key). A retried release re-states this rather than re-running the teardown, which is what makes recovery after a crash a read.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "lease_id",
+        "company_id",
+        "step",
+        "outcome",
+        "idempotency_key",
+        "digest",
+        "at"
+      ],
+      "properties": {
+        "receipt_id": { "$ref": "#/$defs/id" },
+        "lease_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "step": { "enum": ["acquire", "ready", "execute", "release", "revoke", "reconcile"] },
+        "outcome": { "enum": ["succeeded", "refused", "failed", "unknown", "replayed"] },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "workload_id": { "type": ["string", "null"] },
+        "digest": { "$ref": "#/$defs/digest" },
+        "at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "fleetEvent": {
+      "description": "What the orchestrator reported, as recorded rather than as interpreted. `node_lost` and `secret_unavailable` are their own kinds because both produce a workload that is absent for reasons a replica count cannot express.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "company_id", "workload_id", "kind", "observed_at"],
+      "properties": {
+        "event_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "workload_id": { "$ref": "#/$defs/id" },
+        "kind": {
+          "enum": [
+            "placed",
+            "ready",
+            "unready",
+            "node_lost",
+            "evicted",
+            "secret_unavailable",
+            "image_pull_failed",
+            "terminated",
+            "quota_exceeded"
+          ]
+        },
+        "detail": { "type": ["string", "null"], "maxLength": 512 },
+        "observed_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "statusInput": {
+      "description": "One evidence-backed input to a status claim. The source vocabulary contains SLI, incident, release and journey and nothing else — there is no `ci` member, so a green pipeline has no representation here and therefore cannot move a status page.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["component", "source", "state", "evidence_ref", "measured_at"],
+      "properties": {
+        "component": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "source": { "enum": ["sli", "incident", "release", "journey"] },
+        "state": { "enum": ["operational", "degraded", "outage", "maintenance", "unknown"] },
+        "evidence_ref": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "measured_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "evidenceBundle": {
+      "description": "Everything a deployment can be audited from, bound by one digest: the plan, the release binding, every receipt, the verification verdict and the rollback manifest if one was written.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle_id",
+        "deployment_id",
+        "company_id",
+        "entries",
+        "bundle_digest",
+        "created_at"
+      ],
+      "properties": {
+        "bundle_id": { "$ref": "#/$defs/id" },
+        "deployment_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "ref", "digest"],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "plan",
+                  "release_binding",
+                  "receipt",
+                  "verification",
+                  "rollback_manifest",
+                  "fleet_event",
+                  "approval"
+                ]
+              },
+              "ref": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "digest": { "$ref": "#/$defs/digest" }
+            }
+          }
+        },
+        "bundle_digest": { "$ref": "#/$defs/digest" },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    }
+  }
+}

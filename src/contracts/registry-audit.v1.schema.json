@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/registry-audit/v1",
+  "title": "Ottili Registry mutation audit entry",
+  "description": "Workstream B: registry mutations are audited. Rejections are recorded as deliberately as acceptances — a rejected duplicate route claim or a contradicted auth domain is exactly the evidence an operator needs, and a registry that only logs its successes cannot show why a claim was refused.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "audit_id",
+    "occurred_at",
+    "actor",
+    "operation",
+    "record_kind",
+    "record_id",
+    "expected_revision_id",
+    "outcome",
+    "reason_code"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.registry-audit/v1" },
+    "audit_id": { "type": "string", "minLength": 8, "maxLength": 128 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "actor": { "type": "object" },
+    "operation": { "enum": ["create", "update", "deprecate", "revoke"] },
+    "record_kind": {
+      "enum": [
+        "product",
+        "platform_surface",
+        "app",
+        "domain",
+        "route",
+        "capability_range",
+        "release"
+      ]
+    },
+    "record_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "expected_revision_id": {
+      "type": ["string", "null"],
+      "pattern": "^rev_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "resulting_revision_id": {
+      "type": ["string", "null"],
+      "pattern": "^rev_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "outcome": { "enum": ["accepted", "rejected"] },
+    "reason_code": {
+      "description": "Why this submission ended the way it did. `accepted` is the only success; every other value is a refusal the publisher must be able to name and fix, which is why this enum is closed and why a refusal the registry can raise has to be here. A registry that writes an entry whose reason_code is not in this list publishes a document that violates its own contract, so adding a refusal to the registry and adding its code here are one change, not two. The list grows by addition only: a code is never withdrawn while a stored audit entry may still carry it.",
+      "enum": [
+        "accepted",
+        "schema_invalid",
+        "integrity_mismatch",
+        "signature_invalid",
+        "unknown_key",
+        "revision_conflict",
+        "record_revoked",
+        "route_collision",
+        "domain_collision",
+        "auth_domain_contradiction",
+        "retired_auth_domain",
+        "unowned_operation",
+        "owner_mismatch",
+        "release_digest_mismatch",
+        "immutable_identity_changed",
+        "publisher_signature_missing",
+        "publisher_signature_invalid",
+        "publisher_key_algorithm_unsupported",
+        "publisher_key_unknown",
+        "publisher_key_revoked",
+        "publisher_key_expired",
+        "publisher_key_not_yet_valid",
+        "publisher_key_company_mismatch",
+        "publisher_key_environment_refused",
+        "projection_refused",
+        "permission_undeclared",
+        "legal_profile_unknown",
+        "compatibility_unsatisfiable",
+        "environment_rollout_unknown",
+        "route_id_collision",
+        "action_namespace_not_owned",
+        "action_version_ambiguous",
+        "entitlement_self_granted",
+        "entitlement_namespace_foreign",
+        "setting_key_not_namespaced",
+        "setting_key_duplicate",
+        "setting_default_secret",
+        "setting_options_invalid",
+        "health_probe_duplicate",
+        "health_probe_uri_invalid",
+        "revision_store_unavailable"
+      ]
+    },
+    "detail": { "type": ["string", "null"], "maxLength": 1024 }
+  }
+}

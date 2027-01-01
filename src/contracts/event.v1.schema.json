@@ -1,0 +1,1117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/event/v1",
+  "title": "Ottili event, outbox, job and audit envelopes",
+  "description": "Blueprint chapters 37 and 39. Events are immutable facts emitted through a transactional outbox; consumers are idempotent by `event_id`. Platform owns the envelope, never a product's payload schema — `payload` is referenced through the producing domain's own contract. Events carry no secrets and no unrestricted personal snapshots: `classification` is required so that rule is checkable rather than aspirational. Workstream G extends the frozen envelope with an admission profile, a consumer inbox, a dead-letter record, a recovery receipt and a sealed audit receipt. Every addition to a frozen definition is optional, so no document that validated before this milestone stops validating; strictness lives in `admittedEvent`, which names the authority that enforces it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.event/v1"
+    },
+    "event": {
+      "$ref": "#/$defs/event"
+    }
+  },
+  "$defs": {
+    "eventType": {
+      "description": "namespace.entity.verb.vN — the trailing version is part of the type, so a replayed old event never silently binds to a new schema.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+\\.v[0-9]+$",
+      "known": [
+        "developer.webhook.subscription.created.v1",
+        "developer.webhook.subscription.disabled.v1",
+        "developer.webhook.subscription.updated.v1",
+        "developer.webhook.subscription.deleted.v1",
+        "notifications.intent.published.v1",
+        "notifications.delivery.attempted.v1",
+        "notifications.delivery.dead_lettered.v1",
+        "notifications.delivery.acted.v1",
+        "approvals.request.created.v1",
+        "approvals.decision.recorded.v1",
+        "approvals.bulk.recorded.v1",
+        "search.document.indexed.v1"
+      ],
+      "known_description": "Canonical event types Platform emits through the transactional outbox (ch.37). This array is additive-only: a new type is appended, never removed or renumbered, so a consumer that pattern-matches against it stays valid. Types not listed here are still admitted if they match the `pattern` above and are registered per company through `platform.events`."
+    },
+    "classification": {
+      "enum": [
+        "public",
+        "operational",
+        "business_contact",
+        "customer_content",
+        "personal_data",
+        "special_category",
+        "company_confidential"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "event_type",
+        "occurred_at",
+        "recorded_at",
+        "producer",
+        "company_id",
+        "actor",
+        "resource",
+        "correlation_id",
+        "contract_version",
+        "classification",
+        "payload"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "event_type": {
+          "$ref": "#/$defs/eventType"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "producer": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "product_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+        },
+        "actor": {
+          "type": "object"
+        },
+        "resource": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            }
+          }
+        },
+        "correlation_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "causation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "contract_version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+        },
+        "classification": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        },
+        "payload": {
+          "type": "object"
+        },
+        "source_revision": {
+          "description": "The revision of the producing domain's state at `occurred_at`. `resource.revision` names the revision of the *subject*; this names the revision of the *producer*, which is what a point-in-time feature has to join on.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "payload_digest": {
+          "description": "Digest of the RFC 8785 canonical form of `payload`. A consumer that reconstructs the payload from a projection can prove it reconstructed the same bytes; a redaction that changes the payload is therefore visible rather than silent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "retention_class": {
+          "description": "See `#/$defs/retentionClass`. Optional in the envelope so a v1 producer stays valid; required by `#/$defs/admittedEvent`, which is what the Event Gateway actually admits.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/retentionClass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "outboxRecord": {
+      "description": "The transactional outbox row. It is written in the same database transaction as the state change it describes; the dispatcher owns delivery, never the domain.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "outbox_id",
+        "company_id",
+        "event_id",
+        "event_type",
+        "partition_key",
+        "state",
+        "attempts",
+        "created_at",
+        "payload_digest"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.outbox-record/v1"
+        },
+        "outbox_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "event_type": {
+          "$ref": "#/$defs/eventType"
+        },
+        "partition_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "dispatched",
+            "failed",
+            "dead_letter"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "dispatched_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "payload_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "last_error_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "available_at": {
+          "description": "Earliest time a dispatcher may claim this row. Backoff is a stored timestamp rather than an in-process sleep so a restart does not reset every pending retry to zero.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "dispatch_lease_expires_at": {
+          "description": "When the current dispatcher's claim lapses. A dispatcher that dies mid-flight releases the row by expiry, never by a supervisor guessing it is gone.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "dispatch_fence": {
+          "description": "Monotonic fence token for this row's lease. A write from a dispatcher holding an older fence is refused, which is what makes a stale lease harmless rather than a duplicate dispatch.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "jobRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "job_id",
+        "job_type",
+        "company_id",
+        "state",
+        "attempts",
+        "max_attempts",
+        "enqueued_at",
+        "actor_chain",
+        "trace_id"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.job-record/v1"
+        },
+        "job_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "job_type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "leased",
+            "running",
+            "waiting",
+            "succeeded",
+            "failed",
+            "dead_letter",
+            "cancelled"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "enqueued_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lease_expires_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "actor_chain": {
+          "type": "object"
+        },
+        "terminal_outcome_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "trace_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "product_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+        },
+        "idempotency_key": {
+          "description": "Two enqueues with the same key and the same company are one job. The key is scoped to the company: a key is a caller's word, and a caller in one company must not be able to collide with, or read, a job in another.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 8,
+          "maxLength": 255
+        },
+        "lease_fence": {
+          "description": "Monotonic fence for the current lease. A worker whose lease expired and who then wakes up holds an older fence, and every write it attempts is refused. Without this, `lease_expires_at` alone only narrows the race.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "leased_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "deadline_at": {
+          "description": "When the job must be finished regardless of attempts left. A deadline and a lease are different clocks and conflating them is how a job that has run out of time keeps being retried.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "waiting_on": {
+          "description": "Why the job is in `waiting`. A job blocked on an approval and a job blocked on a rate limit are not the same operational situation and must not be one state with one alert.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "progress": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "completed",
+            "total"
+          ],
+          "properties": {
+            "completed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "message_key": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+            }
+          }
+        },
+        "artifacts": {
+          "description": "Evidence links, not payloads. A job that produced a file references it; it does not carry it, because a job row is not a place customer content may come to rest.",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "file",
+                  "report",
+                  "receipt",
+                  "audit",
+                  "event",
+                  "log"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "digest": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "cancellation": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "requested_at",
+            "requested_by",
+            "reason_code"
+          ],
+          "properties": {
+            "requested_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "requested_by": {
+              "type": "object"
+            },
+            "reason_code": {
+              "enum": [
+                "operator_request",
+                "deadline_exceeded",
+                "company_deleted",
+                "policy_denied",
+                "superseded"
+              ]
+            },
+            "acknowledged_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    "auditRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "audit_id",
+        "occurred_at",
+        "company_id",
+        "actor_chain",
+        "operation",
+        "outcome",
+        "policy_revision",
+        "classification",
+        "trace_id"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.audit-record/v1"
+        },
+        "audit_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "actor_chain": {
+          "type": "object"
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "outcome": {
+          "enum": [
+            "allow",
+            "deny",
+            "challenge",
+            "approval_required",
+            "error"
+          ]
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "policy_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "resource": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "classification": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        },
+        "trace_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "category": {
+          "description": "Which authority produced the record. The vocabulary is closed so a query for 'every deployment decision last quarter' is answerable without a text search.",
+          "oneOf": [
+            {
+              "enum": [
+                "mutation",
+                "policy",
+                "approval",
+                "deployment",
+                "extension",
+                "legal",
+                "rooke_integration",
+                "security",
+                "retention"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "correlation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "idempotency_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 8,
+          "maxLength": 255
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "event",
+                  "job",
+                  "receipt",
+                  "artifact",
+                  "approval",
+                  "file"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "digest": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "retentionClass": {
+      "description": "Chapter 79: every stored object maps to a declared retention trigger and deletion mechanism. The class is part of the event, not of a downstream table, because the lifecycle engine must be able to decide an event's fate from the event alone — a YAML promise elsewhere is not a control.",
+      "enum": [
+        "transient",
+        "operational_90d",
+        "operational_400d",
+        "security_2y",
+        "financial_10y",
+        "legal_hold"
+      ]
+    },
+    "admittedEvent": {
+      "description": "What the Event Gateway admits, as opposed to what the envelope permits. Chapter 37 lets a v1 producer omit the three members added after the freeze; the gateway does not, because an event without a payload digest cannot be reconciled and an event without a retention class cannot be deleted. Keeping the two apart is deliberate: widening `event` itself would have been a breaking change to a frozen contract, and quietly accepting an event the profile names as incomplete would have been worse.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/event"
+        },
+        {
+          "type": "object",
+          "required": [
+            "source_revision",
+            "payload_digest",
+            "retention_class"
+          ],
+          "properties": {
+            "source_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "payload_digest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "retention_class": {
+              "$ref": "#/$defs/retentionClass"
+            }
+          }
+        }
+      ]
+    },
+    "inboxRecord": {
+      "description": "The consumer side of exactly-once *effect*. Delivery is at-least-once and always will be; the inbox row and the consumer's own state change commit together, so a redelivery finds the row and does nothing. `partition_key` and `sequence` are stored because ordering has to be checkable after the fact, not only asserted at write time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "consumer",
+        "company_id",
+        "event_id",
+        "event_type",
+        "partition_key",
+        "sequence",
+        "state",
+        "first_seen_at",
+        "attempts"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.inbox-record/v1"
+        },
+        "consumer": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "event_type": {
+          "$ref": "#/$defs/eventType"
+        },
+        "partition_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "description": "`skipped_out_of_order` is a state and not an error: a partition that has already applied sequence 9 must refuse 7, and must say so in a way a replay can read.",
+          "enum": [
+            "applied",
+            "in_progress",
+            "failed",
+            "dead_letter",
+            "skipped_duplicate",
+            "skipped_out_of_order"
+          ]
+        },
+        "first_seen_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "applied_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_error_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "effect_digest": {
+          "description": "Digest of the effect the consumer recorded. A redelivery that would produce a different effect is a poison event, not a duplicate.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "delivery_digest": {
+          "description": "Digest of the event envelope as delivered. A redelivery whose digest differs from the stored one changed under a stable id, which is poison rather than a duplicate — and unlike a comparison of *effects* it is decidable without re-running the consumer, which is the whole point: re-running to find out whether a rerun would differ is not an option.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "deadLetterRecord": {
+      "description": "A terminal delivery failure with an owner. `classification` travels with it because a dead-lettered event is still an event: it does not become exportable by failing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "dead_letter_id",
+        "company_id",
+        "consumer",
+        "event_id",
+        "event_type",
+        "reason_code",
+        "attempts",
+        "failed_at",
+        "owner",
+        "classification"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.dead-letter/v1"
+        },
+        "dead_letter_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "consumer": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "event_type": {
+          "$ref": "#/$defs/eventType"
+        },
+        "reason_code": {
+          "enum": [
+            "handler_error",
+            "poison_payload",
+            "schema_unknown",
+            "schema_incompatible",
+            "effect_conflict",
+            "attempts_exhausted",
+            "tenant_mismatch",
+            "retention_expired"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "failed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+        },
+        "classification": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/classification"
+          }
+        },
+        "last_error_detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        }
+      }
+    },
+    "recoveryReceipt": {
+      "description": "Evidence that a replay, a dead-letter drain or a restore actually happened, produced by the operation itself. Chapter 87: a service without restore evidence cannot make a restore promise. The counters are required and must add up — a receipt in which `requested` does not equal the sum of the outcomes is refused, so a partial drain cannot be reported as a complete one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "receipt_id",
+        "kind",
+        "company_id",
+        "started_at",
+        "completed_at",
+        "requested",
+        "succeeded",
+        "failed",
+        "skipped",
+        "operator",
+        "evidence_digest"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.recovery-receipt/v1"
+        },
+        "receipt_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "kind": {
+          "enum": [
+            "replay",
+            "dead_letter_drain",
+            "backup_restore",
+            "reconciliation",
+            "retention_purge"
+          ]
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "requested": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "succeeded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operator": {
+          "type": "object"
+        },
+        "evidence_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "window": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ]
+        },
+        "retention_gap": {
+          "description": "True when the requested window reaches past what retention still holds. A replay that silently returns fewer events than the window contains is the failure this member exists to make undeniable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "truncated": {
+          "description": "True when the event budget stopped this run before the work it was asked to do was finished. The same failure `retention_gap` names, on the other axis: the window is intact and the events are all there, but the operator's `max_events` was smaller than the window holds, so `requested` counts what was attempted and not what was asked for. Without this member a truncated run and a complete one carry identical receipts, and an operator replaying a repair reads a clean job while events that were in the window are untouched.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deferred": {
+          "description": "How many eligible events this run did not touch because the budget ran out first. Zero whenever `truncated` is false. Counted, not estimated: the number an operator needs in order to decide whether the run is finished.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "auditReceipt": {
+      "description": "An audit record sealed into a per-company hash chain. `content_digest` is the digest of the record's own canonical bytes and `receipt_hash` covers `prev_receipt_hash ‖ content_digest ‖ chain_index`, so recomputing the chain detects an edited record, a removed record and a reordered record separately. The chain is per company and starts at index 0 with a null predecessor; a verifier that accepts any row as a beginning cannot detect truncation, which is exactly how the frozen implementation passed on tampered input.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "record",
+        "chain_index",
+        "prev_receipt_hash",
+        "content_digest",
+        "receipt_hash",
+        "sealed_at"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "ottili.audit-receipt/v1"
+        },
+        "record": {
+          "$ref": "#/$defs/auditRecord"
+        },
+        "chain_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prev_receipt_hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "receipt_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "sealed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "redactions": {
+          "description": "What was removed and why, by JSON pointer. A redaction that leaves no trace destroys the evidence chain it was meant to protect; recording the pointer and the data class keeps the receipt verifiable while the value is gone.",
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pointer",
+              "data_class",
+              "mechanism"
+            ],
+            "properties": {
+              "pointer": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "data_class": {
+                "enum": [
+                  "secret",
+                  "personal_data",
+                  "special_category",
+                  "customer_content",
+                  "company_confidential"
+                ]
+              },
+              "mechanism": {
+                "enum": [
+                  "removed",
+                  "masked",
+                  "hashed_reference",
+                  "tokenized"
+                ]
+              },
+              "reference": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/settings/v2",
+  "title": "Ottili settings — typed scopes, declarations, revisions, secret references and resolution",
+  "description": "Blueprint chapter 34. This promotes `contract://platform/settings/v2` from an owner-hosted surface to a canonical schema. A setting is declared before it can be written: the declaration owns the type, the allowed scopes, the default and whether a value is a secret, and a write of an undeclared key is refused rather than stored as an untyped blob. Scope resolution is total and ordered — device over user over product over company over platform default — and the resolved record names which scope each value came from, because \"the setting is on\" without knowing who set it is not something an operator can act on. A secret is never a value here: a declaration marked `secret` accepts only an `ottili-secret://` reference, so a plaintext credential cannot pass through settings even if a caller tries.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "declaration"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.settings/v2"
+    },
+    "declaration": {
+      "$ref": "#/$defs/settingDeclaration"
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+    },
+    "ownerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+    },
+    "secretRef": {
+      "type": "string",
+      "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+    },
+    "settingKey": {
+      "description": "Namespaced by owner so two products cannot claim the same key. The namespace is the declaring owner and is checked against it, which is what makes a key collision a registration failure rather than a runtime surprise.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,5}$",
+      "maxLength": 160
+    },
+    "scopeKind": {
+      "description": "Ordered from most specific to least. `device` exists because a person's phone and their desktop legitimately disagree about density and notifications, and forcing that into `user` is how a preference set on one machine surprises somebody on another.",
+      "enum": [
+        "device",
+        "user",
+        "product",
+        "company",
+        "platform"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/scopeKind"
+        },
+        "company_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "product_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        }
+      }
+    },
+    "valueType": {
+      "enum": [
+        "boolean",
+        "integer",
+        "number",
+        "string",
+        "enum",
+        "duration_seconds",
+        "secret_ref",
+        "json"
+      ]
+    },
+    "constraints": {
+      "description": "The type's bounds, checked on write. A declaration without bounds for a numeric setting is accepted, but a value outside declared bounds is not — the point is that the check exists in one place rather than in every caller.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minimum": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "maximum": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min_length": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "max_length": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "pattern": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "enum_values": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      }
+    },
+    "settingDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "owner",
+        "value_type",
+        "writable_scopes",
+        "default_value",
+        "data_class",
+        "revision"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "owner": {
+          "$ref": "#/$defs/ownerId"
+        },
+        "title_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "value_type": {
+          "$ref": "#/$defs/valueType"
+        },
+        "writable_scopes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/scopeKind"
+          }
+        },
+        "default_value": {
+          "description": "Always present, even for secrets, where it is null. A setting with no default has no answer when nothing is set, and \"undefined\" reaching a caller is how a boolean becomes three-valued.",
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "constraints": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/constraints"
+            }
+          ]
+        },
+        "data_class": {
+          "enum": [
+            "public",
+            "operational",
+            "company_confidential",
+            "personal_data",
+            "secret"
+          ]
+        },
+        "policy_action": {
+          "description": "The policy action a writer must be permitted to perform. Absent means the scope's own membership check is sufficient; present means `platform.policy` decides, and settings never decides for itself.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "requires_approval": {
+          "type": "boolean"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "settingValue": {
+      "description": "One stored value at one scope. `revision` is the concurrency token an `If-Match` write must present; a write without it, or with a stale one, is refused rather than merged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "scope",
+        "value",
+        "set_by",
+        "set_at",
+        "revision"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "value": {
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "set_by": {
+          "$ref": "#/$defs/id"
+        },
+        "set_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "approval_receipt_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "locked": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true at company or platform scope, this value locks the setting: more specific scopes (user, device) cannot override it (PAT-SET-01)."
+        }
+      }
+    },
+    "resolvedSetting": {
+      "description": "What a caller reads: the effective value and the scope it came from. `source_scope` is required — a resolution that does not say where the value came from cannot be debugged, and every support conversation about settings starts with that question.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value",
+        "source_scope",
+        "value_type",
+        "redacted"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "value": {
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "source_scope": {
+          "$ref": "#/$defs/scopeKind"
+        },
+        "value_type": {
+          "$ref": "#/$defs/valueType"
+        },
+        "redacted": {
+          "description": "True when the declaration is a secret. The value member then carries the reference, never the secret, and a reader that wants the value must resolve it through `platform.security` with its own authorization.",
+          "type": "boolean"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locked": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when the effective value comes from a locked higher-scope value and lower scopes were ignored."
+        }
+      }
+    },
+    "writeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "scope",
+        "value",
+        "actor_id"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "value": {
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "actor_id": {
+          "$ref": "#/$defs/id"
+        },
+        "if_match": {
+          "description": "The revision the writer believes is current, or null to assert the value is unset. Absent is not the same as null: absent means the writer did not look, and a writer that did not look may not overwrite.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approval_receipt_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "writeVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "reason_code"
+      ],
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "reason_code": {
+          "enum": [
+            "written",
+            "undeclared_key",
+            "scope_not_writable",
+            "type_mismatch",
+            "constraint_violated",
+            "revision_conflict",
+            "revision_required",
+            "secret_value_rejected",
+            "permission_denied",
+            "approval_required",
+            "wrong_company"
+          ]
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "current_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

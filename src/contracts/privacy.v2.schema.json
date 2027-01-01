@@ -1,0 +1,356 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/privacy/v2",
+  "title": "Ottili privacy — data-subject cases, consent, retention, legal hold, connector receipts and the breach register",
+  "description": "Blueprint chapters 79 and 80 and §10 of LEGAL_COMPLIANCE_AND_GOVERNANCE.md. Three properties are load-bearing. A case type carries its own deadline and its own evidence: collapsing consent withdrawal or an Article 22 objection into deletion loses the deadline that applies to it and the human review it requires. A deletion is answered by *receipts from the stores that hold the data*, one per connector, so \"deleted\" is a set of acknowledgements rather than a status field somebody set. And a legal hold suspends deletion only inside its declared scope and only while it has an unexpired review date — a hold with no expiry is an indefinite exception nobody revisits, which is how a retention promise quietly stops being true.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "case"],
+  "properties": {
+    "schema_version": { "const": "ottili.privacy/v2" },
+    "case": { "$ref": "#/$defs/privacyCase" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,23}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+
+    "caseType": {
+      "description": "Every right chapter 80 enumerates, each its own type. `consent_withdrawal` and `automated_decision_objection` are not deletions and do not share deletion's path; `complaint_referral` exists so a supervisory-authority referral is tracked rather than answered as an ordinary request.",
+      "enum": [
+        "access",
+        "portability_export",
+        "correction",
+        "restriction",
+        "objection",
+        "deletion",
+        "consent_withdrawal",
+        "automated_decision_objection",
+        "complaint_referral"
+      ]
+    },
+
+    "caseState": {
+      "description": "`identity_pending` is separate from `open` because a request whose requester is unverified must not start discovering data. `partially_denied` is a distinct terminal state: an answer that refused part of a request is not a fulfilled one and its reasons are part of the record.",
+      "enum": [
+        "intake",
+        "identity_pending",
+        "open",
+        "discovering",
+        "awaiting_approval",
+        "fulfilling",
+        "fulfilled",
+        "partially_denied",
+        "denied",
+        "withdrawn",
+        "expired"
+      ]
+    },
+
+    "identityAssurance": {
+      "description": "How much was established, and with the least data that established it. `elevated` is for the cases where an ordinary session is not enough; asking for a passport scan to answer an access request is itself a processing decision.",
+      "enum": ["session", "verified_email", "elevated", "administrator_asserted", "unverified"]
+    },
+
+    "denialGround": {
+      "description": "A partial or full denial names a ground. Free text alone would let \"we could not\" and \"we are not required to\" look the same to an auditor.",
+      "enum": [
+        "not_data_subject",
+        "manifestly_unfounded",
+        "excessive_repetition",
+        "third_party_rights",
+        "legal_obligation_to_retain",
+        "legal_hold",
+        "trade_secret",
+        "out_of_scope",
+        "identity_not_established"
+      ]
+    },
+
+    "privacyCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "type",
+        "state",
+        "company_id",
+        "received_at",
+        "due_at",
+        "identity_assurance",
+        "scope"
+      ],
+      "properties": {
+        "case_id": { "$ref": "#/$defs/id" },
+        "type": { "$ref": "#/$defs/caseType" },
+        "state": { "$ref": "#/$defs/caseState" },
+        "company_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subject_ref": {
+          "description": "A pseudonymous reference to the data subject, not their identity. Identity minimisation applies to the case record itself.",
+          "type": ["string", "null"],
+          "maxLength": 256
+        },
+        "requested_by_actor_id": { "type": ["string", "null"], "maxLength": 128 },
+        "received_at": { "$ref": "#/$defs/timestamp" },
+        "due_at": { "$ref": "#/$defs/timestamp" },
+        "extended_to": {
+          "description": "An extension is an explicit act with a reason. A due date that simply moves is a deadline nobody missed.",
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "extension_reason": { "type": ["string", "null"], "maxLength": 512 },
+        "identity_assurance": { "$ref": "#/$defs/identityAssurance" },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["products", "data_classes"],
+          "properties": {
+            "products": { "type": "array", "maxItems": 32, "items": { "type": "string" } },
+            "data_classes": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+            "from": { "type": ["string", "null"], "format": "date-time" },
+            "to": { "type": ["string", "null"], "format": "date-time" }
+          }
+        },
+        "denials": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ground", "detail"],
+            "properties": {
+              "ground": { "$ref": "#/$defs/denialGround" },
+              "detail": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "scope_ref": { "type": ["string", "null"], "maxLength": 256 }
+            }
+          }
+        },
+        "result_ref": {
+          "description": "Where the answer was delivered. A secure reference, never the payload: an export inside the case record is an export in every backup of the case record.",
+          "type": ["string", "null"],
+          "maxLength": 512
+        },
+        "result_digest": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+        "closed_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+
+    "connectorReceipt": {
+      "description": "One store's answer for one case. Chapter 79: a YAML promise is not a control, and neither is a status field — the evidence that a system deleted something is that system saying so, with a count and a time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receipt_id", "case_id", "connector_id", "kind", "outcome", "at"],
+      "properties": {
+        "receipt_id": { "$ref": "#/$defs/id" },
+        "case_id": { "$ref": "#/$defs/id" },
+        "connector_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": {
+          "description": "The seven classes chapter 79 requires a lifecycle to reach. A connector set missing `backups` or `subprocessor` is a deletion that stops at the edge of what is convenient.",
+          "enum": [
+            "primary_store",
+            "files",
+            "search",
+            "cache",
+            "analytics",
+            "backup",
+            "subprocessor"
+          ]
+        },
+        "operation": { "enum": ["export", "delete", "anonymize", "restrict", "correct"] },
+        "outcome": {
+          "enum": ["completed", "not_applicable", "deferred_to_expiry", "held", "failed"]
+        },
+        "record_count": { "type": ["integer", "null"], "minimum": 0 },
+        "deferred_until": { "type": ["string", "null"], "format": "date-time" },
+        "hold_id": { "type": ["string", "null"] },
+        "detail": { "type": ["string", "null"], "maxLength": 512 },
+        "content_digest": { "$ref": "#/$defs/digest", "description": "SHA-256 content digest (ch.80 enterprise pattern 6, tamper-evident): the digest of the receipt payload the store actually recorded, so an auditor can tell a re-issued or guessed receipt from the one that was stored." },
+        "at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "retentionPolicy": {
+      "description": "A versioned rule for one data class. `trigger` names the event that starts the clock, because \"90 days\" without a starting point is not a retention period.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy_id", "version", "data_class", "trigger", "retain_days", "owner"],
+      "properties": {
+        "policy_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "integer", "minimum": 1 },
+        "data_class": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "product": { "type": ["string", "null"], "maxLength": 64 },
+        "trigger": {
+          "enum": [
+            "record_created",
+            "last_activity",
+            "account_deleted",
+            "company_deleted",
+            "contract_terminated",
+            "app_uninstalled",
+            "consent_withdrawn"
+          ]
+        },
+        "retain_days": { "type": "integer", "minimum": 0, "maximum": 36500 },
+        "backup_retain_days": { "type": ["integer", "null"], "minimum": 0, "maximum": 36500 },
+        "mechanism": { "enum": ["purge", "anonymize", "soft_delete_then_purge"] },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "evidence_ref": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+
+    "legalHold": {
+      "description": "A bounded suspension of deletion. `expires_at` and `review_at` are both required: a hold with neither is an exception that outlives the reason for it, and the retention promise it suspends stays suspended forever.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hold_id",
+        "reason",
+        "authority_ref",
+        "scope",
+        "created_at",
+        "expires_at",
+        "review_at",
+        "status"
+      ],
+      "properties": {
+        "hold_id": { "$ref": "#/$defs/id" },
+        "reason": { "type": "string", "minLength": 8, "maxLength": 512 },
+        "authority_ref": {
+          "description": "Who ordered it, outside this system. A hold this system could author is a hold engineering can place on its own data.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["companies", "data_classes"],
+          "properties": {
+            "companies": { "type": "array", "maxItems": 256, "items": { "type": "string" } },
+            "data_classes": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+            "products": { "type": "array", "maxItems": 32, "items": { "type": "string" } },
+            "subject_refs": { "type": "array", "maxItems": 256, "items": { "type": "string" } }
+          }
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "review_at": { "$ref": "#/$defs/timestamp" },
+        "released_at": { "type": ["string", "null"], "format": "date-time" },
+        "status": { "enum": ["active", "expired", "released"] }
+      }
+    },
+
+    "consentCategory": {
+      "enum": ["strictly_necessary", "functional", "analytics", "marketing", "personalisation"]
+    },
+
+    "consentVendor": {
+      "description": "A runtime vendor and the category that gates it. The scanner compares what actually loaded against this table, so a vendor that is absent here and present at runtime is an undisclosed one rather than an unnoticed one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vendor_id", "category", "hosts", "status"],
+      "properties": {
+        "vendor_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "display_name": { "type": ["string", "null"], "maxLength": 128 },
+        "category": { "$ref": "#/$defs/consentCategory" },
+        "hosts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 3, "maxLength": 256 }
+        },
+        "subprocessor_id": { "type": ["string", "null"], "maxLength": 128 },
+        "status": { "enum": ["APPROVED", "PENDING_REVIEW", "REJECTED"] }
+      }
+    },
+
+    "consentRecord": {
+      "description": "One person's choice, per category, bound to the cookie-policy version that described it. A withdrawal is a new record, never an edit: the history is the proof.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consent_id", "subject_ref", "policy_version", "decisions", "recorded_at"],
+      "properties": {
+        "consent_id": { "$ref": "#/$defs/id" },
+        "subject_ref": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "company_id": { "type": ["string", "null"], "maxLength": 128 },
+        "policy_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "policy_digest": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+        "decisions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["category", "granted"],
+            "properties": {
+              "category": { "$ref": "#/$defs/consentCategory" },
+              "granted": { "type": "boolean" }
+            }
+          }
+        },
+        "channel": { "enum": ["banner", "consent_center", "api", "do_not_track_default"] },
+        "supersedes_consent_id": { "type": ["string", "null"] },
+        "recorded_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "breachCase": {
+      "description": "§10's workflow, with the clock that matters. `authority_due_at` is 72 hours from awareness where the role decision says the notification duty is Ottili's; a processor's duty is to notify the controller without undue delay and is a different field.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "breach_id",
+        "detected_at",
+        "aware_at",
+        "role_decision",
+        "state",
+        "severity",
+        "owner"
+      ],
+      "properties": {
+        "breach_id": { "$ref": "#/$defs/id" },
+        "security_incident_ref": { "type": ["string", "null"], "maxLength": 256 },
+        "detected_at": { "$ref": "#/$defs/timestamp" },
+        "aware_at": { "$ref": "#/$defs/timestamp" },
+        "role_decision": { "enum": ["controller", "processor", "UNDECIDED"] },
+        "state": {
+          "enum": [
+            "triage",
+            "assessing",
+            "notifying_controller",
+            "notifying_authority",
+            "notifying_subjects",
+            "remediating",
+            "closed",
+            "not_a_breach"
+          ]
+        },
+        "severity": { "enum": ["low", "medium", "high", "critical"] },
+        "affected_companies": { "type": "array", "maxItems": 1024, "items": { "type": "string" } },
+        "data_classes": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+        "subject_count_estimate": { "type": ["integer", "null"], "minimum": 0 },
+        "authority_due_at": { "type": ["string", "null"], "format": "date-time" },
+        "authority_notified_at": { "type": ["string", "null"], "format": "date-time" },
+        "controller_notified_at": { "type": ["string", "null"], "format": "date-time" },
+        "subjects_notified_at": { "type": ["string", "null"], "format": "date-time" },
+        "notification_decision": {
+          "description": "Whether notification is required, and why. A decision not to notify is a decision and is recorded as one.",
+          "enum": [
+            "required",
+            "not_required_low_risk",
+            "not_required_not_personal_data",
+            "UNDECIDED"
+          ]
+        },
+        "decision_rationale": { "type": ["string", "null"], "maxLength": 1024 },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "closed_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

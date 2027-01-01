@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/messenger/v2",
+  "title": "Ottili Messenger — tenant-level messaging Shared Capability",
+  "description": "Conversations (DM/group/channel/entity-bound), messages with threads/quotes/edits/reactions/mentions, read state, realtime SSE with cursor resume, full-text search, agents/bots/webhooks, retention/GDPR/moderation. Messaging is tenant-level: every record carries company_id; origin_surface is a display label and never changes visibility. Attachments reference the Files capability by file_id; no blobs live in messenger.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "conversation"],
+  "properties": {
+    "schema_version": { "const": "ottili.messenger/v2" },
+    "conversation": { "$ref": "#/$defs/conversation" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$" },
+    "participantType": { "enum": ["human", "agent", "system", "guest", "webhook", "bot"] },
+    "participant": {
+      "type": "object", "additionalProperties": false, "required": ["participant_id"],
+      "properties": {
+        "participant_id": { "type": "string" },
+        "participant_type": { "$ref": "#/$defs/participantType" }
+      }
+    },
+    "subjectRef": {
+      "type": "object", "additionalProperties": false, "required": ["type", "id"],
+      "properties": { "type": { "type": "string" }, "id": { "type": "string" } }
+    },
+    "conversation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["conversation_id", "company_id", "kind"],
+      "properties": {
+        "conversation_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["dm", "group", "channel", "entity"] },
+        "visibility": { "enum": ["public", "private", "shared"] },
+        "name": { "type": ["string", "null"] },
+        "slug": { "type": ["string", "null"] },
+        "topic": { "type": ["string", "null"] },
+        "description": { "type": ["string", "null"] },
+        "subject_ref": { "anyOf": [{ "$ref": "#/$defs/subjectRef" }, { "type": "null" }] },
+        "archived_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "origin_surface": { "type": "string" },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "contentBlock": {
+      "type": "object", "required": ["type"], "additionalProperties": true,
+      "properties": {
+        "type": { "enum": ["text", "markdown", "code", "link", "mention", "file", "voice", "image", "system"] },
+        "text": { "type": "string" },
+        "file_id": { "type": "string" },
+        "url": { "type": "string" }
+      }
+    },
+    "message": {
+      "type": "object", "additionalProperties": false,
+      "required": ["message_id", "conversation_id", "seq", "author_id", "kind"],
+      "properties": {
+        "message_id": { "$ref": "#/$defs/id" },
+        "conversation_id": { "$ref": "#/$defs/id" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "author_id": { "type": "string" },
+        "author_type": { "$ref": "#/$defs/participantType" },
+        "origin_surface": { "type": "string" },
+        "kind": { "enum": ["chat", "system", "ephemeral", "voice"] },
+        "content_blocks": { "type": "array", "items": { "$ref": "#/$defs/contentBlock" } },
+        "plain_text": { "type": "string" },
+        "thread_root_id": { "type": ["string", "null"] },
+        "quote_message_id": { "type": ["string", "null"] },
+        "taint": { "type": "object", "additionalProperties": true },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "edited_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "deleted_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] }
+      }
+    }
+  }
+}

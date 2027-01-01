@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/audit/v1",
+  "title": "Ottili audit trail \u2014 query and page",
+  "description": "The query and response shape of the Platform audit gateway. A query is scoped to exactly one company and asks for an ordered, append-only sequence of real OttiliEvent entries and policy/approval decision entries, paginated with a revision cursor that is bound to the company and the ordering it was issued for. The gateway is a pure read layer: it never writes, and every entry is a reference to data another Platform service already emitted \u2014 the event envelope is an OttiliEvent and the decision entry carries the stable decision outcome and policy revision from an approval decision (Blueprint chapters 12, 28 and 63).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "ottili.audit/v1"
+    }
+  },
+  "$defs": {
+    "trailQuery": {
+      "description": "A single audit trail query. The company comes from the session scope and is never taken from the body, so a query cannot name another tenant. All filters are additive and applied over the company's ordered trail; `cursor` resumes from the position returned by the previous page and is bound to this company and ordering.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "trailPage": {
+      "description": "One page of an ordered audit trail. Entries are oldest-first by the time the underlying fact occurred, with a deterministic tie-breaker so a page boundary is stable while new entries are appended. `next_cursor` is null only when the page is the last; it is the opaque position to pass back as `cursor`, and it is meaningless across a different company or ordering.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "next_cursor"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/trailEntry"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "trailEntry": {
+      "description": "One position in the ordered audit trail. `kind` discriminates an event entry from a policy/approval decision entry; exactly one of `event` and `decision` is present for a valid entry. `position_key` is the stable, append-only ordering key the page cursor resumes from, and the TS binding composes the referenced OttiliEvent and approval-decision shapes here rather than re-declaring them, so that this contract never becomes a second authority for either.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "position_key",
+        "occurred_at"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "event",
+            "decision"
+          ]
+        },
+        "position_key": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 256
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "event": {
+          "description": "The real OttiliEvent envelope the events spine admitted. Shape and authority live in the event contract; the type binding refers to it by name.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "decision": {
+          "description": "A policy/approval decision entry: a reference to an approval decision plus the request subject and requester it was made against. Shape and authority live in the approvals contract; the type binding refers to it by name and adds the resource context an auditor filters on.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "decision": {
+      "description": "The decision-shaped half of a trail entry. It composes the approval-decision fields (decision_id, decider_id, verdict, and the policy_revision the decision was made under) with the request context an auditor needs to filter by resource reference or actor: the request id, the subject it asked about, and the requester. These fields are read-only over the approval service's own rows.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision_id",
+        "request_id",
+        "decider_id",
+        "verdict",
+        "decided_at",
+        "policy_revision",
+        "subject",
+        "requested_by"
+      ],
+      "properties": {
+        "decision_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "decider_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "verdict": {
+          "enum": [
+            "grant",
+            "deny"
+          ]
+        },
+        "decided_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "policy_revision": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "step_up_challenge_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1024
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reference"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "reference": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "product_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 32
+            }
+          }
+        },
+        "requested_by": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      }
+    }
+  },
+  "required": [
+    "schema_version"
+  ]
+}

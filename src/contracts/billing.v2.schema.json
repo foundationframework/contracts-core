@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/billing/v2",
+  "title": "Ottili billing — the commercial ledger, credits, rated usage and the entitlement saga",
+  "description": "Blueprint chapters 29, 39 and 63. This promotes `contract://platform/billing/v2` from the name the payment-processing port deliberately left free to a canonical schema for the commercial half. The split it encodes is the point. `services/usage` ingests the AI gateway's raw provider metering exactly once, resolves the price version and credit policy that apply, and writes a rated line; it never moves money. `services/billing` reads a rated line and decides credit or charge, owns the credit ledger, the charge and refund records and the financial reconciliation, and calls the payment-processing port for anything that leaves the platform. Two ledgers over one fact is the failure the boundary exists to prevent, so there is no amount member on a usage event and no quantity member on a credit entry. Money is integer minor units and unit prices are integer micros of a minor unit: a floating-point rate loses a cent per thousand lines and the RFC 8785 canonicaliser this system digests with refuses non-integers anyway. A refund is a new record naming its parent, never an edit of the charge — a charge that becomes a refund by having its row rewritten destroys the record an auditor needs most.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "charge"],
+  "properties": {
+    "schema_version": { "const": "ottili.billing/v2" },
+    "charge": { "$ref": "#/$defs/charge" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "slug": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "minorAmount": { "type": "integer", "minimum": 0, "maximum": 999999999999 },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount_minor", "currency"],
+      "properties": {
+        "amount_minor": { "$ref": "#/$defs/minorAmount" },
+        "currency": { "$ref": "#/$defs/currency" }
+      }
+    },
+    "metric": {
+      "description": "What is being counted. A closed vocabulary rather than free text: `ai_input_tokens` and `ai.input.tokens` billed as two metrics is a reconciliation nobody can close.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,63}$"
+    },
+    "rate": {
+      "description": "One priced metric. `unit_price_micros` is millionths of a minor unit, so a tenth of a cent per thousand tokens is exact rather than approximately exact. `included_units` is the free allowance inside a period and is applied before any credit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "unit", "unit_price_micros", "included_units"],
+      "properties": {
+        "metric": { "$ref": "#/$defs/metric" },
+        "unit": { "enum": ["token", "request", "second", "gibibyte_hour", "item"] },
+        "unit_price_micros": { "type": "integer", "minimum": 0, "maximum": 1000000000000 },
+        "included_units": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "priceVersion": {
+      "description": "A price book with a validity window. Versions never change once effective; a price change is a new version, so a line rated last month can still be explained by the version it names.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "price_version_id",
+        "currency",
+        "rates",
+        "effective_from",
+        "state",
+        "owner",
+        "revision"
+      ],
+      "properties": {
+        "price_version_id": { "$ref": "#/$defs/id" },
+        "currency": { "$ref": "#/$defs/currency" },
+        "rates": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/rate" }
+        },
+        "effective_from": { "$ref": "#/$defs/timestamp" },
+        "effective_to": { "type": ["string", "null"] },
+        "state": { "enum": ["draft", "active", "superseded"] },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "usageEvent": {
+      "description": "One raw metering fact, ingested exactly once. `source_event_id` is the emitting authority's own identifier and the idempotency key, so a replayed AI-gateway callback produces no second event. There is deliberately no amount here: pricing a fact at ingest time would make the ingest a second ledger.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "usage_event_id",
+        "company_id",
+        "product_id",
+        "source",
+        "source_event_id",
+        "metric",
+        "quantity",
+        "occurred_at",
+        "content_digest"
+      ],
+      "properties": {
+        "usage_event_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "product_id": { "$ref": "#/$defs/ownerId" },
+        "source": { "enum": ["ai_gateway", "files", "flows", "cloud", "search", "sandbox"] },
+        "source_event_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "metric": { "$ref": "#/$defs/metric" },
+        "quantity": { "type": "integer", "minimum": 0, "maximum": 999999999999 },
+        "region": { "type": ["string", "null"], "maxLength": 32 },
+        "occurred_at": { "$ref": "#/$defs/timestamp" },
+        "content_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "ratedUsage": {
+      "description": "One priced line, produced by `services/usage` and consumed by `services/billing`. It names the price version and the credit policy that applied but applies neither: the decision to draw on a credit is a monetary act and belongs to the ledger that owns the balance.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rated_id",
+        "company_id",
+        "usage_event_id",
+        "price_version_id",
+        "metric",
+        "quantity",
+        "billable_quantity",
+        "amount",
+        "credit_policy_id",
+        "rated_at",
+        "content_digest"
+      ],
+      "properties": {
+        "rated_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "usage_event_id": { "$ref": "#/$defs/id" },
+        "price_version_id": { "$ref": "#/$defs/id" },
+        "metric": { "$ref": "#/$defs/metric" },
+        "quantity": { "type": "integer", "minimum": 0 },
+        "billable_quantity": {
+          "description": "Quantity after the included allowance. Kept beside the raw quantity so a customer asking why a line is zero gets an answer rather than an absence.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "amount": { "$ref": "#/$defs/money" },
+        "credit_policy_id": { "type": ["string", "null"], "maxLength": 64 },
+        "rated_at": { "$ref": "#/$defs/timestamp" },
+        "content_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "usageAggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "period_start",
+        "period_end",
+        "metric",
+        "quantity",
+        "billable_quantity",
+        "amount",
+        "line_count"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/id" },
+        "period_start": { "$ref": "#/$defs/timestamp" },
+        "period_end": { "$ref": "#/$defs/timestamp" },
+        "metric": { "$ref": "#/$defs/metric" },
+        "quantity": { "type": "integer", "minimum": 0 },
+        "billable_quantity": { "type": "integer", "minimum": 0 },
+        "amount": { "$ref": "#/$defs/money" },
+        "line_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "meteringReconciliationEntry": {
+      "description": "One comparison between what the metering source recorded and what was ingested and rated. `missing_ingest` is the direction that loses revenue and `duplicate_rating` the direction that overcharges; both are separate outcomes so neither can be summed into a count of differences.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry_id",
+        "company_id",
+        "source",
+        "source_event_id",
+        "period_start",
+        "period_end",
+        "outcome",
+        "compared_at"
+      ],
+      "properties": {
+        "entry_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "source": { "enum": ["ai_gateway", "files", "flows", "cloud", "search", "sandbox"] },
+        "source_event_id": { "type": ["string", "null"], "maxLength": 256 },
+        "period_start": { "$ref": "#/$defs/timestamp" },
+        "period_end": { "$ref": "#/$defs/timestamp" },
+        "outcome": {
+          "enum": [
+            "matched",
+            "missing_ingest",
+            "missing_rating",
+            "duplicate_rating",
+            "quantity_mismatch",
+            "unpriced_metric"
+          ]
+        },
+        "source_quantity": { "type": ["integer", "null"], "minimum": 0 },
+        "rated_quantity": { "type": ["integer", "null"], "minimum": 0 },
+        "compared_at": { "$ref": "#/$defs/timestamp" },
+        "resolved_at": { "type": ["string", "null"] }
+      }
+    },
+    "creditGrant": {
+      "description": "Prepaid or promotional value with an expiry. `remaining` is maintained by the ledger and never written directly; a grant whose remaining balance can be set by a caller is a balance nobody can reconcile.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_id",
+        "company_id",
+        "amount",
+        "remaining",
+        "reason",
+        "state",
+        "granted_by",
+        "granted_at",
+        "revision"
+      ],
+      "properties": {
+        "grant_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "amount": { "$ref": "#/$defs/money" },
+        "remaining": { "$ref": "#/$defs/money" },
+        "reason": { "enum": ["purchase", "promotion", "goodwill", "migration", "refund"] },
+        "state": { "enum": ["active", "exhausted", "expired", "revoked"] },
+        "expires_at": { "type": ["string", "null"] },
+        "granted_by": { "$ref": "#/$defs/id" },
+        "granted_at": { "$ref": "#/$defs/timestamp" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "creditLedgerEntry": {
+      "description": "Append-only. `balance_after` is stored so a reader can verify the arithmetic rather than recompute it from a window that may have been trimmed, and `reference` names the rated line or charge that caused the movement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry_id",
+        "company_id",
+        "grant_id",
+        "direction",
+        "amount",
+        "balance_after",
+        "reference",
+        "occurred_at",
+        "content_digest"
+      ],
+      "properties": {
+        "entry_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "grant_id": { "$ref": "#/$defs/id" },
+        "direction": { "enum": ["credit", "debit"] },
+        "amount": { "$ref": "#/$defs/money" },
+        "balance_after": { "$ref": "#/$defs/money" },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "occurred_at": { "$ref": "#/$defs/timestamp" },
+        "content_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "chargeState": {
+      "description": "`unknown` mirrors the payment port's: a charge whose provider call timed out is not failed, and treating it as failed is how a retry becomes a second charge.",
+      "enum": [
+        "draft",
+        "pending",
+        "settled",
+        "failed",
+        "unknown",
+        "refunded",
+        "partially_refunded",
+        "void"
+      ]
+    },
+    "charge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "charge_id",
+        "company_id",
+        "amount",
+        "credited",
+        "state",
+        "idempotency_key",
+        "body_digest",
+        "requested_by",
+        "requested_at",
+        "revision"
+      ],
+      "properties": {
+        "charge_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "amount": { "$ref": "#/$defs/money" },
+        "credited": {
+          "description": "How much of `amount` was met from credit. The remainder is what the payment port was asked for, and keeping the two apart is what lets a fully credited charge exist with no provider call at all.",
+          "$ref": "#/$defs/money"
+        },
+        "state": { "$ref": "#/$defs/chargeState" },
+        "payment_request_id": { "type": ["string", "null"] },
+        "period_start": { "type": ["string", "null"] },
+        "period_end": { "type": ["string", "null"] },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "body_digest": { "$ref": "#/$defs/digest" },
+        "requested_by": { "$ref": "#/$defs/id" },
+        "requested_at": { "$ref": "#/$defs/timestamp" },
+        "settled_at": { "type": ["string", "null"] },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    "refund": {
+      "description": "A new record naming its parent charge. `requested_by_owner` records which request owner asked — Marketplace and Console are both callers and the receipt has to say which one, because a refund nobody can attribute is a refund nobody can defend.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "refund_id",
+        "charge_id",
+        "company_id",
+        "amount",
+        "reason_code",
+        "state",
+        "requested_by",
+        "requested_by_owner",
+        "idempotency_key",
+        "requested_at"
+      ],
+      "properties": {
+        "refund_id": { "$ref": "#/$defs/id" },
+        "charge_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "amount": { "$ref": "#/$defs/money" },
+        "reason_code": {
+          "enum": [
+            "customer_request",
+            "service_credit",
+            "duplicate_charge",
+            "marketplace_uninstall",
+            "billing_error",
+            "chargeback"
+          ]
+        },
+        "state": { "enum": ["requested", "submitted", "settled", "failed", "unknown"] },
+        "payment_request_id": { "type": ["string", "null"] },
+        "requested_by": { "$ref": "#/$defs/id" },
+        "requested_by_owner": { "$ref": "#/$defs/ownerId" },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "requested_at": { "$ref": "#/$defs/timestamp" },
+        "settled_at": { "type": ["string", "null"] }
+      }
+    },
+    "refundReceipt": {
+      "description": "What a request owner is handed back, bound by digest. Marketplace does not read the billing tables to find out whether an uninstall was refunded; it reads this, and it can verify it has not been edited.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "refund_id",
+        "charge_id",
+        "company_id",
+        "amount",
+        "outcome",
+        "requested_by_owner",
+        "occurred_at",
+        "content_digest"
+      ],
+      "properties": {
+        "receipt_id": { "$ref": "#/$defs/id" },
+        "refund_id": { "$ref": "#/$defs/id" },
+        "charge_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "amount": { "$ref": "#/$defs/money" },
+        "outcome": { "enum": ["settled", "failed", "unknown"] },
+        "requested_by_owner": { "$ref": "#/$defs/ownerId" },
+        "occurred_at": { "$ref": "#/$defs/timestamp" },
+        "content_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "sagaStep": {
+      "description": "One step of the entitlement saga: money moved, entitlement granted, and each with its compensation. A saga that granted an entitlement for a charge that later failed must revoke it, and a step whose compensation is only in prose is a step nobody runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step_id", "saga_id", "company_id", "step", "state", "attempt", "occurred_at"],
+      "properties": {
+        "step_id": { "$ref": "#/$defs/id" },
+        "saga_id": { "$ref": "#/$defs/id" },
+        "company_id": { "$ref": "#/$defs/id" },
+        "step": {
+          "enum": [
+            "reserve_credit",
+            "charge",
+            "grant_entitlement",
+            "release_credit",
+            "refund",
+            "revoke_entitlement"
+          ]
+        },
+        "state": { "enum": ["pending", "applied", "compensated", "failed", "unknown"] },
+        "compensates_step_id": { "type": ["string", "null"] },
+        "reason_code": { "type": ["string", "null"], "maxLength": 64 },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "occurred_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "billingVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "reason_code"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "reason_code": {
+          "enum": [
+            "accepted",
+            "replayed",
+            "idempotency_conflict",
+            "wrong_company",
+            "no_price_version",
+            "price_version_not_effective",
+            "unpriced_metric",
+            "duplicate_source_event",
+            "quantity_invalid",
+            "currency_mismatch",
+            "insufficient_credit",
+            "charge_not_settled",
+            "over_refund",
+            "already_refunded",
+            "entitlement_not_granted"
+          ]
+        },
+        "record_id": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/identity/v1",
+  "title": "Ottili identity, delegation and company context",
+  "description": "Blueprint chapters 26–28. Canonical IDs, actor chains, delegation and company scope. `company_id` is the immutable canonical identifier; `company_slug` is routing metadata only and is never an authorization input. Any actor chain has exactly one principal and exactly one effective actor; delegation links are ordered principal-to-effective.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "actor_chain", "company"],
+  "properties": {
+    "schema_version": { "const": "ottili.identity/v1" },
+    "actor_chain": { "$ref": "#/$defs/actorChain" },
+    "company": { "$ref": "#/$defs/companyContext" },
+    "product": { "$ref": "#/$defs/productScope" }
+  },
+  "$defs": {
+    "canonicalId": {
+      "description": "Canonical Ottili identifier: a lower-case type prefix, an underscore and a base32-crockford body.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "actorType": {
+      "enum": ["user", "service_account", "bimbo", "system", "anonymous"]
+    },
+    "actorRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor_type", "actor_id", "audience"],
+      "properties": {
+        "actor_type": { "$ref": "#/$defs/actorType" },
+        "actor_id": { "$ref": "#/$defs/canonicalId" },
+        "audience": {
+          "description": "Token audience. Blueprint chapter 26: service accounts and Bimbos use separate audiences from interactive users, so an interactive token can never be replayed as a service identity.",
+          "enum": [
+            "ottili.interactive",
+            "ottili.service",
+            "ottili.bimbo",
+            "ottili.system",
+            "ottili.public"
+          ]
+        },
+        "subject_hash": {
+          "type": ["string", "null"],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "display_name_key": { "type": ["string", "null"], "maxLength": 256 }
+      }
+    },
+    "delegation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["delegator", "delegate", "granted_at", "expires_at", "scope", "reason_code"],
+      "properties": {
+        "delegator": { "$ref": "#/$defs/actorRef" },
+        "delegate": { "$ref": "#/$defs/actorRef" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "scope": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "reason_code": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "actorChain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["principal", "effective", "delegation_chain"],
+      "properties": {
+        "principal": { "$ref": "#/$defs/actorRef" },
+        "effective": { "$ref": "#/$defs/actorRef" },
+        "delegation_chain": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/delegation" }
+        }
+      }
+    },
+    "companyContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "membership_state"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "company_slug": {
+          "description": "Routing metadata only. Never an authorization input; never trusted from a client.",
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+        },
+        "membership_state": { "enum": ["active", "invited", "suspended", "removed"] },
+        "roles": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)*$" }
+        }
+      }
+    },
+    "productScope": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["product_id", "grant_state"],
+      "properties": {
+        "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "grant_state": { "enum": ["granted", "trial", "expired", "denied"] },
+        "module_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$"
+        }
+      }
+    }
+  }
+}

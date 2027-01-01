@@ -1,0 +1,595 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/company/v2",
+  "title": "Ottili company, membership, role, invitation, delegation and operator context",
+  "description": "Blueprint chapters 27 and 63. Membership, the selected company and every product grant are server-derived; a client-supplied company id is a hint that must be proved against membership before it becomes scope. Cross-company access is not a role — it is an explicit, time-boxed operator context with a reason, a scope and an audit id. `O/libs/common/permission_helpers.py` did the opposite: `is_company_admin` returned true for a `superadmin` or `platform_admin` global role in *any* company, with no context, no reason and no audit, which is the generic superadmin this contract removes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "company"],
+  "properties": {
+    "schema_version": { "const": "ottili.company/v2" },
+    "company": { "$ref": "#/$defs/companyRecord" }
+  },
+  "$defs": {
+    "canonicalId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "roleName": {
+      "description": "Platform company roles. The v1 aliases `admin` and `member` are not part of the vocabulary; the legacy adapter maps them and refuses anything else rather than defaulting.",
+      "enum": ["owner", "company_admin", "employee", "viewer"]
+    },
+    "membershipState": { "enum": ["active", "invited", "suspended", "removed"] },
+    "reasonCode": {
+      "enum": [
+        "ok",
+        "company_unknown",
+        "company_suspended",
+        "company_deleted",
+        "membership_unknown",
+        "membership_inactive",
+        "membership_removed",
+        "role_unknown",
+        "role_not_assignable",
+        "role_escalation_denied",
+        "invitation_unknown",
+        "invitation_expired",
+        "invitation_already_settled",
+        "invitation_email_mismatch",
+        "delegation_expired",
+        "delegation_scope_exceeded",
+        "delegation_self_grant",
+        "operator_context_unknown",
+        "operator_context_expired",
+        "operator_scope_exceeded",
+        "operator_reason_missing",
+        "operator_target_is_home_company",
+        "last_owner_cannot_be_removed",
+        "company_scope_mismatch",
+        "realm_unavailable",
+        "realm_health_check_failed",
+        "tenant_isolation_denied"
+      ]
+    },
+    "companyRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "slug", "status", "data_region", "created_at", "revision"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "slug": {
+          "description": "Routing metadata only. Never an authorization input; a rename must not move any authority.",
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+        },
+        "status": { "enum": ["active", "suspended", "deleted"] },
+        "data_region": { "type": "string", "pattern": "^[a-z]{2}(-[a-z0-9]+)*$" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+        "display_name": { "$ref": "#/$defs/profileDisplayName" }
+      }
+    },
+    "membershipRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "subject_id",
+        "state",
+        "roles",
+        "joined_at",
+        "updated_at",
+        "revision"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "subject_id": { "$ref": "#/$defs/canonicalId" },
+        "state": { "$ref": "#/$defs/membershipState" },
+        "roles": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/roleName" }
+        },
+        "joined_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" }
+      }
+    },
+    "roleAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "subject_id", "role", "granted_by", "granted_at", "expires_at"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "subject_id": { "$ref": "#/$defs/canonicalId" },
+        "role": { "$ref": "#/$defs/roleName" },
+        "granted_by": { "$ref": "#/$defs/canonicalId" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "invitation": {
+      "description": "`email_digest` rather than the address: an invitation list is a membership list, and the domain does not need the plaintext to match an acceptance.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invitation_id",
+        "company_id",
+        "email_digest",
+        "role",
+        "state",
+        "delivery_state",
+        "invited_by",
+        "issued_at",
+        "expires_at",
+        "settled_at"
+      ],
+      "properties": {
+        "invitation_id": { "$ref": "#/$defs/canonicalId" },
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "email_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "role": { "$ref": "#/$defs/roleName" },
+        "state": { "enum": ["pending", "accepted", "revoked", "expired"] },
+        "delivery_state": {
+          "description": "What became of the hand-off to the notification authority, in the words the invitations table records. `not_applicable` means nobody asked for a hand-off; `failed` means the invitation is valid and redeemable but nobody was told. Without this member the record understates the row the company service returns, and a client that validates a create against it rejects an answer that succeeded.",
+          "enum": ["not_applicable", "pending", "sent", "delivered", "failed", "bounced"]
+        },
+        "invited_by": { "$ref": "#/$defs/canonicalId" },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "settled_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "delegationGrant": {
+      "description": "One human acting for another inside one company. The scope is explicit and the window is bounded; an expired link breaks the actor chain rather than degrading it to the delegator's own rights.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "delegation_id",
+        "company_id",
+        "delegator_id",
+        "delegate_id",
+        "scope",
+        "reason_code",
+        "granted_at",
+        "expires_at",
+        "revoked_at"
+      ],
+      "properties": {
+        "delegation_id": { "$ref": "#/$defs/canonicalId" },
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "delegator_id": { "$ref": "#/$defs/canonicalId" },
+        "delegate_id": { "$ref": "#/$defs/canonicalId" },
+        "scope": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "reason_code": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "revoked_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "operatorContext": {
+      "description": "The only way a Platform operator reaches another company's data. It names the target company, a reason, an explicit scope, an expiry, a second approver and the audit record every decision taken under it is written to. There is no role that grants this implicitly.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "context_id",
+        "operator_id",
+        "target_company_id",
+        "reason_code",
+        "justification",
+        "scope",
+        "approved_by",
+        "audit_id",
+        "granted_at",
+        "expires_at",
+        "closed_at"
+      ],
+      "properties": {
+        "context_id": { "$ref": "#/$defs/canonicalId" },
+        "operator_id": { "$ref": "#/$defs/canonicalId" },
+        "target_company_id": { "$ref": "#/$defs/canonicalId" },
+        "reason_code": {
+          "enum": [
+            "incident_response",
+            "customer_support_request",
+            "legal_or_regulatory",
+            "data_subject_request",
+            "migration_verification"
+          ]
+        },
+        "justification": { "type": "string", "minLength": 16, "maxLength": 1024 },
+        "scope": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        },
+        "approved_by": { "$ref": "#/$defs/canonicalId" },
+        "audit_id": { "$ref": "#/$defs/canonicalId" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "closed_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "companySwitch": {
+      "description": "Switching company is a session event, not a client preference. It advances the session generation and the scope epoch, which is what lets in-flight requests, streams, caches and queued jobs be recognised as belonging to the previous scope and dropped (chapter 27).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "from_company_id",
+        "to_company_id",
+        "generation",
+        "scope_epoch",
+        "switched_at"
+      ],
+      "properties": {
+        "session_id": { "$ref": "#/$defs/canonicalId" },
+        "from_company_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "to_company_id": { "$ref": "#/$defs/canonicalId" },
+        "generation": { "type": "integer", "minimum": 1 },
+        "scope_epoch": { "type": "integer", "minimum": 1 },
+        "switched_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "scopedWorkTicket": {
+      "description": "A unit of company-scoped work — a request, a stream subscription, a cache entry or a queued job. Carrying the epoch it was created under is what makes cancellation on company switch decidable instead of best-effort.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ticket_id", "kind", "session_id", "company_id", "scope_epoch", "created_at"],
+      "properties": {
+        "ticket_id": { "$ref": "#/$defs/canonicalId" },
+        "kind": { "enum": ["request", "stream", "cache_entry", "queue_message"] },
+        "session_id": { "$ref": "#/$defs/canonicalId" },
+        "company_id": { "$ref": "#/$defs/canonicalId" },
+        "scope_epoch": { "type": "integer", "minimum": 1 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "countryCode": {
+      "description": "ISO 3166-1 alpha-2, upper case.",
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+    },
+    "emailAddress": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 254,
+      "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$"
+    },
+    "profileDisplayName": {
+      "description": "The name people read on every screen. Optional and nullable: a company that has not set one is shown by its slug. Never an authorization input.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "profileLegalName": {
+      "description": "The registered name, as on an invoice or a contract.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "profileLegalForm": {
+      "description": "The legal form. `other` when none of the listed forms applies.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "gmbh",
+        "ug",
+        "ag",
+        "kg",
+        "ohg",
+        "gbr",
+        "eg",
+        "ev",
+        "ek",
+        "se",
+        "freelancer",
+        "sole_proprietorship",
+        "partnership",
+        "llc",
+        "corporation",
+        "public_body",
+        "nonprofit",
+        "other",
+        null
+      ]
+    },
+    "profileRegistrationNumber": {
+      "description": "The commercial register number, e.g. `HRB 123456`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./-]{0,39}$"
+    },
+    "profileRegistrationCourt": {
+      "description": "The register court or authority, e.g. `Amtsgericht München`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "profileVatId": {
+      "description": "The VAT identification number, upper case and without spaces. The service checks the country-specific grammar for EU prefixes.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z]{2}[A-Z0-9+*.]{2,14}$"
+    },
+    "profileAddress": {
+      "description": "A postal address. Replaced as a whole on write; `null` clears it.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "line1",
+        "postal_code",
+        "city",
+        "country"
+      ],
+      "properties": {
+        "line1": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "line2": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        },
+        "postal_code": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 -]{1,11}$"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "region": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "country": {
+          "$ref": "#/$defs/countryCode"
+        }
+      }
+    },
+    "profileContact": {
+      "description": "The person to contact about the company account. Personal data: shown to the company's administrators only.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "$ref": "#/$defs/emailAddress"
+        },
+        "phone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\+?[0-9][0-9 ()./-]{4,30}$"
+        }
+      }
+    },
+    "profileBillingEmail": {
+      "$ref": "#/$defs/emailAddress"
+    },
+    "profileWebsite": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "pattern": "^https://[^\\s/$.?#][^\\s]*$"
+    },
+    "profileTimezone": {
+      "description": "An IANA time zone; the company's default for dates and schedules.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64,
+      "pattern": "^[A-Za-z_]+(?:/[A-Za-z0-9_+-]+){0,2}$"
+    },
+    "profileLocale": {
+      "description": "The company's default language.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "en",
+        "de",
+        null
+      ]
+    },
+    "companyProfileFields": {
+      "description": "The fields of a company profile a company administrator writes. Every field is optional and nullable: a company that has not filled one in is still a valid company, and an existing company is never forced to complete its profile before it can do anything else.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "$ref": "#/$defs/profileDisplayName"
+        },
+        "legal_name": {
+          "$ref": "#/$defs/profileLegalName"
+        },
+        "legal_form": {
+          "$ref": "#/$defs/profileLegalForm"
+        },
+        "registration_number": {
+          "$ref": "#/$defs/profileRegistrationNumber"
+        },
+        "registration_court": {
+          "$ref": "#/$defs/profileRegistrationCourt"
+        },
+        "vat_id": {
+          "$ref": "#/$defs/profileVatId"
+        },
+        "address": {
+          "$ref": "#/$defs/profileAddress"
+        },
+        "contact": {
+          "$ref": "#/$defs/profileContact"
+        },
+        "billing_email": {
+          "$ref": "#/$defs/profileBillingEmail"
+        },
+        "website": {
+          "$ref": "#/$defs/profileWebsite"
+        },
+        "timezone": {
+          "$ref": "#/$defs/profileTimezone"
+        },
+        "locale": {
+          "$ref": "#/$defs/profileLocale"
+        }
+      }
+    },
+    "companyProfile": {
+      "description": "A company's profile: who the company is, where it is and how to reach it. Owned by `platform.company`; products read it and never keep a copy. Data classification: business data, except `contact` (personal data). Retention: the lifetime of the company; erased with it by the deletion saga.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "revision",
+        "updated_at",
+        "updated_by",
+        "incomplete",
+        "display_name",
+        "legal_name",
+        "legal_form",
+        "registration_number",
+        "registration_court",
+        "vat_id",
+        "address",
+        "contact",
+        "billing_email",
+        "website",
+        "timezone",
+        "locale"
+      ],
+      "properties": {
+        "company_id": {
+          "$ref": "#/$defs/canonicalId"
+        },
+        "display_name": {
+          "$ref": "#/$defs/profileDisplayName"
+        },
+        "legal_name": {
+          "$ref": "#/$defs/profileLegalName"
+        },
+        "legal_form": {
+          "$ref": "#/$defs/profileLegalForm"
+        },
+        "registration_number": {
+          "$ref": "#/$defs/profileRegistrationNumber"
+        },
+        "registration_court": {
+          "$ref": "#/$defs/profileRegistrationCourt"
+        },
+        "vat_id": {
+          "$ref": "#/$defs/profileVatId"
+        },
+        "address": {
+          "$ref": "#/$defs/profileAddress"
+        },
+        "contact": {
+          "$ref": "#/$defs/profileContact"
+        },
+        "billing_email": {
+          "$ref": "#/$defs/profileBillingEmail"
+        },
+        "website": {
+          "$ref": "#/$defs/profileWebsite"
+        },
+        "timezone": {
+          "$ref": "#/$defs/profileTimezone"
+        },
+        "locale": {
+          "$ref": "#/$defs/profileLocale"
+        },
+        "incomplete": {
+          "description": "The fields an invoice needs that this profile does not have yet (legal name, address and, inside the EU, the VAT id). Empty when the profile is complete.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "legal_name",
+              "address",
+              "vat_id",
+              "billing_email"
+            ]
+          }
+        },
+        "revision": {
+          "description": "The optimistic-concurrency token a writer quotes as `expected_revision`. `null` before the first write.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$"
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "updated_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-commands/v2",
+  "title": "Ottili Foundation command surface: palette, execution and office consent",
+  "description": "GAP-24. The second half of the command surface named in the v2 gap list: a discoverable palette, an execution binding and an office-consent record. Three rules are structural. First, a command is a reference into the owning Action catalogue, never a copy of it: the input schema, side effects, approval policy and idempotency key stay with the catalogue, and Foundation publishes only what the shell needs to render and route. Second, execution is a separate operation from discovery, because discovery must succeed on a degraded link while execution must not: a palette entry whose executor is unreachable degrades to a disabled row rather than a crash. Third, office consent is a record, not a flag: it names the actor, the company, the product, the consent scope, the legal basis and the revision it supersedes, so a withdrawal is a versioned event rather than a silent unset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "record"],
+  "properties": {
+    "schema_version": { "const": "ottili.foundation.commands/v2" },
+    "record": { "$ref": "#/$defs/commandRecord" }
+  },
+  "$defs": {
+    "commandId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+    },
+    "messageKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$",
+      "maxLength": 200
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{10,26}$"
+    },
+    "paletteCategory": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 32
+    },
+    "commandEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command_id", "label_key", "category", "keywords", "available"],
+      "properties": {
+        "command_id": { "$ref": "#/$defs/commandId" },
+        "label_key": { "$ref": "#/$defs/messageKey" },
+        "category": { "$ref": "#/$defs/paletteCategory" },
+        "keywords": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "available": { "type": "boolean" },
+        "requires_step_up": { "type": "boolean" },
+        "unavailable_reason": {
+          "type": ["string", "null"],
+          "enum": ["permission_missing", "entitlement_missing", "product_not_granted", "dependency_degraded", "executor_unreachable", null]
+        },
+        "group_key": { "$ref": "#/$defs/messageKey" }
+      }
+    },
+    "commandPalette": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "entries"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/revision" },
+        "entries": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/commandEntry" }
+        }
+      }
+    },
+    "consentScope": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 48
+    },
+    "legalBasis": {
+      "enum": ["contract", "legitimate_interest", "consent", "legal_obligation", "public_task"]
+    },
+    "officeConsentRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consent_id", "actor_id", "company_id", "product_id", "scope", "legal_basis", "granted", "granted_at", "supersedes", "revision"],
+      "properties": {
+        "consent_id": { "$ref": "#/$defs/revision" },
+        "actor_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "company_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "product_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scope": { "$ref": "#/$defs/consentScope" },
+        "legal_basis": { "$ref": "#/$defs/legalBasis" },
+        "granted": { "type": "boolean" },
+        "granted_at": { "type": "string", "format": "date-time" },
+        "supersedes": { "type": ["string", "null"] },
+        "revision": { "$ref": "#/$defs/revision" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "commandRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["palette", "consents"],
+      "properties": {
+        "palette": { "$ref": "#/$defs/commandPalette" },
+        "consents": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/officeConsentRecord" }
+        }
+      }
+    }
+  }
+}

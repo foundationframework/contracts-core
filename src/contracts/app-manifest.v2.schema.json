@@ -1,0 +1,519 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/app-manifest/v2",
+  "title": "Ottili App Manifest v2",
+  "description": "Blueprint chapter 20. An App is installable per company and may be first- or third-party. Product and App manifests are deliberately separate schemas: Products define Ottili-owned product identity, Apps define tenant-installable contributions. Unknown fields fail closed — chapter 21's extension rule is enforced here by `additionalProperties: false` at every level.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "app_id",
+    "version",
+    "publisher_id",
+    "trust_tier",
+    "bundle",
+    "entrypoints",
+    "compatibility",
+    "permissions",
+    "contributions",
+    "data",
+    "network",
+    "lifecycle"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.app/v2" },
+    "app_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "version": { "$ref": "#/$defs/semver" },
+    "publisher_id": { "type": "string", "pattern": "^pub_[a-z0-9][a-z0-9_-]{2,62}$" },
+    "trust_tier": { "enum": ["first_party", "verified_partner", "third_party"] },
+    "bundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalization", "manifest_digest", "digest", "signature"],
+      "properties": {
+        "canonicalization": { "const": "rfc8785-json" },
+        "manifest_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        }
+      }
+    },
+    "entrypoints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ui"],
+      "properties": {
+        "ui": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "url", "origin", "protocol_version"],
+          "properties": {
+            "type": { "const": "cross_origin_iframe" },
+            "url": { "type": "string", "pattern": "^https://" },
+            "origin": { "$ref": "#/$defs/httpsOrigin" },
+            "protocol_version": { "const": "ottili.extension.bridge/v2" }
+          }
+        },
+        "service": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["type", "base_url"],
+          "properties": {
+            "type": { "const": "https" },
+            "base_url": { "type": "string", "pattern": "^https://" }
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform"],
+      "properties": {
+        "platform": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "products": {
+          "type": ["object", "null"],
+          "propertyNames": { "$ref": "#/$defs/qualifiedName" }
+        },
+        "modules": {
+          "type": ["object", "null"],
+          "propertyNames": { "$ref": "#/$defs/qualifiedName" }
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requested"],
+      "properties": {
+        "requested": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+        }
+      }
+    },
+    "entitlements": {
+      "description": "HQ 29.3 names `entitlements` among an App manifest's minimum metadata, chapter 22 makes availability entitlement-gated, and chapter 24 puts entitlement mapping under the Marketplace. This block therefore carries capability *ids* only \u2014 what the App needs, and what it hands a company \u2014 and nothing that decides their value: prices, plans and billing terms stay in `contract://platform/marketplace/v2`'s `commercialMetadata`, and whether an id is actually granted stays `contract://platform/entitlements/v2`'s decision. An App that could express a condition here (`unless`, `when`, a threshold) would be a second policy engine answering the same question as `contract://platform/policy/v2`, so the block has no room for one. Optional, for the same reason `data.use` and `support` are: an App gated only by its `trust_tier` names nothing, and requiring the key would invalidate manifests signed before the field existed \u2014 a signature over bytes that no longer validate is a worse failure than a submission refused with a reason a publisher can act on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requires"],
+      "properties": {
+        "requires": {
+          "description": "Capability ids that must be granted in the installing company before the installation may be enabled. An id nothing knows is refused at admission rather than installed as an entitlement the company never granted, which is the difference between an App discovering a missing entitlement and a company discovering an App that silently degraded.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/capabilityId" }
+        },
+        "provides": {
+          "description": "Capability ids this App itself contributes to the installing company once it is enabled. Naming them is what makes the grant reviewable: a capability that appears only at runtime would be an App widening a company's authority without anything to consent to.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/capabilityId" }
+        }
+      }
+    },
+    "contributions": {
+      "description": "Chapter 21/Q: every contribution vocabulary is closed and every declared contribution needs exactly one handler at install time. An unknown or non-array contribution key is rejected here, before any transaction opens. The five arrays chapter 20's example shows stay required; the eight chapter 21's owner table adds are optional, so an App that declares none of them does not have to write eight empty arrays \u2014 an absent key and an empty array mean the same thing, and the runtime normalises them that way. The item shapes belong to `contract://platform/extensions-package/v2`, where the registries that have to register them live; validating one contribution against two schemas is how two schemas drift apart.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["routes", "record_sections", "actions", "flow_nodes", "webhooks"],
+      "properties": {
+        "routes": { "type": "array", "items": { "type": "object" } },
+        "record_sections": { "type": "array", "items": { "type": "object" } },
+        "actions": { "type": "array", "items": { "type": "object" } },
+        "flow_nodes": { "type": "array", "items": { "type": "object" } },
+        "webhooks": { "type": "array", "items": { "type": "object" } },
+        "navigation": { "type": "array", "items": { "type": "object" } },
+        "commands": { "type": "array", "items": { "type": "object" } },
+        "ai_tools": { "type": "array", "items": { "type": "object" } },
+        "widgets": { "type": "array", "items": { "type": "object" } },
+        "custom_fields": { "type": "array", "items": { "type": "object" } },
+        "reports": { "type": "array", "items": { "type": "object" } },
+        "file_views": { "type": "array", "items": { "type": "object" } },
+        "data_adapters": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "contribution_points": {
+      "description": "Two kinds of point live here, and the difference is who names it. Platform names four \u2014 `settings_sections`, `quick_create`, `search_providers`, `flow_triggers` (HQ 29.2 names eleven slots, chapter 21\u2019s owner table has a contribution type for seven, and these are the four it does not) \u2014 so they are a closed enum Platform routes, with a handler contract Platform fixes. A product names its own, so those are a namespaced id whose leading segments ARE that product\u2019s module id: LD3 29.2\u2019s nine points and Rooke 29.2\u2019s three are `one.ld3.channel_renderer`, `one.rooke.mcp_server` and so on. Neither kind is a member of `contributions`: that block is the closed thirteen-type vocabulary chapter 21 requires every registry to own end to end, and a fourteenth key inside it would be a promise `normaliseContributions` cannot keep \u2014 putting `channel_renderers` or `mcp_servers` there would make Platform the second authority for LD3\u2019s and Rooke\u2019s domain concepts (chapter 12) and would put their vocabulary into a Foundation handler table (chapter 13). LD3 29.1 states the division itself: \u201cLD3 defines extension points.\u201d It is a top-level block and deliberately not members of `contributions`. Platform carries the `config_schema` a point owner publishes and evaluates it; it never interprets it. A point nobody declared, or a binding that does not fit the declaration, is refused by name at activation rather than ignored (chapter 21: no unrecognized contribution is ignored). Optional, like `data.use` and `support`: an App that fills only `contributions` names nothing here, and requiring the key would invalidate manifests signed before the field existed.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "description": "One binding of one App\u2019s handler to one point. Exactly one of the five shapes matches: the four Platform-named slots pin `point` with `const`, and a namespaced product-owned point matches only `pointProductOwned`, because a dotted id cannot equal any of the four. A binding that fits none of them is a manifest error naming what it could have been, not a silent drop \u2014 chapter 21 requires that no unrecognized contribution is ignored.",
+        "oneOf": [
+          { "$ref": "#/$defs/pointSettingsSection" },
+          { "$ref": "#/$defs/pointQuickCreate" },
+          { "$ref": "#/$defs/pointSearchProvider" },
+          { "$ref": "#/$defs/pointFlowTrigger" },
+          { "$ref": "#/$defs/pointProductOwned" }
+        ]
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classes", "retention_on_uninstall"],
+      "properties": {
+        "classes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+        },
+        "retention_on_uninstall": {
+          "enum": [
+            "delete_immediately",
+            "delete_after_30d",
+            "delete_after_90d",
+            "retain_legal_hold"
+          ]
+        },
+        "use": {
+          "description": "What the publisher does with what it reads. Optional in the schema and required by the Marketplace admission policy for every trust tier, `first_party` included: making it required here would invalidate manifests signed before the field existed, and a signature over bytes that no longer validate is a worse failure than a submission refused with a reason a publisher can act on.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["purposes", "reuse", "ai_training"],
+          "properties": {
+            "purposes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 160 }
+            },
+            "reuse": { "enum": ["none", "aggregated_statistics", "publisher_product_improvement"] },
+            "ai_training": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_origins"],
+      "properties": {
+        "allowed_origins": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/httpsOrigin" }
+        }
+      }
+    },
+    "settings": {
+      "description": "HQ 29.3 names `settings` among an App manifest's minimum metadata, and chapter 34 makes Settings a Platform-owned surface rather than an App's private store \u2014 cross-app workflows call actions and events (chapter 22), never another App's configuration. Both halves below are therefore written in `contract://platform/settings/v2`'s *own* vocabulary, the same `key`, `value_type`, `writable_scopes`, `default_value` and `data_class` the settings service already understands, so a declaration here is the same record a company would write through the settings surface rather than a second kind of configuration that needs a second implementation. `writable_scopes` may only name scopes `contract://platform/settings/v2` actually has: `app` and `installation` do not exist there yet, and an App that asks for one is refused rather than handed a scope nothing can store or read back. Optional for the same reason `data.use` is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["declarations"],
+      "properties": {
+        "declarations": {
+          "description": "The settings this App declares, in the settings service's own declaration shape. A key must be namespaced by the declaring App's own `app_id`, which is what stops two installed Apps claiming one key \u2014 the collision is then a registration failure at activation rather than whichever App wrote last.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "title", "value_type", "default_value", "data_class"],
+            "properties": {
+              "key": { "$ref": "#/$defs/settingKey" },
+              "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "description": { "type": ["string", "null"], "maxLength": 1024 },
+              "value_type": { "$ref": "#/$defs/settingValueType" },
+              "options": {
+                "description": "The permitted values of an `enum` setting. Required when `value_type` is `enum` and refused otherwise, because an enumeration nobody can enumerate is a setting a company cannot be shown in a UI.",
+                "type": ["array", "null"],
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": ["boolean", "integer", "number", "string"] }
+              },
+              "default_value": {
+                "description": "Always present, even for a `secret_ref`, where it is null. A setting with no default has no answer when nothing has been set, and \"undefined\" reaching a caller is how a boolean becomes three-valued.",
+                "type": ["boolean", "integer", "number", "string", "null"]
+              },
+              "writable_scopes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/settingsScopeKind" }
+              },
+              "data_class": { "$ref": "#/$defs/dataClass" },
+              "requires_approval": { "type": "boolean" }
+            }
+          }
+        },
+        "contributions": {
+          "description": "Per-contribution configuration: the JSON Schema each contribution's `config` is validated against, named by the contribution's `id`. The App's per-type arrays in `contributions` are loose objects by design \u2014 their item shape belongs to `contract://platform/extensions-package/v2` \u2014 which is exactly why a `config` an App ships has had nowhere to declare its shape. Platform evaluates these schemas; it never interprets what they mean, so a point id or a field name stays the owning product's vocabulary and not a second Platform one (chapter 12).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["contribution", "schema"],
+            "properties": {
+              "contribution": { "$ref": "#/$defs/manifestId" },
+              "schema": {
+                "description": "The publisher's own JSON Schema document. It is carried and evaluated as written; the manifest contract constrains its *place*, never its content, because Platform re-deriving a model from somebody else's schema is how two schemas drift apart.",
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "health": {
+      "description": "HQ 29.3 names `health` among an App manifest's minimum metadata. It is a probe declaration and nothing else: chapter 39 requires customer-visible status to derive from measured service objectives and release evidence rather than static product metadata, so a manifest may say *where* the host measures and may never state what the answer is. There is deliberately no status, no severity and no `healthy` flag \u2014 an App that could assert its own health would make a declaration a second authority over the measurement the host already owns. Absent means the host measures nothing beyond the transport it observes anyway: iframe liveness and bridge round trips. Every probe origin must also appear in `network.allowed_origins`; a probe the egress allowlist would refuse is refused at admission instead of at measurement, when the finding costs a company its monitoring rather than a publisher their submission.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["probes"],
+      "properties": {
+        "probes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "uri", "interval_seconds"],
+            "properties": {
+              "id": { "$ref": "#/$defs/manifestId" },
+              "uri": { "type": "string", "pattern": "^https://" },
+              "interval_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
+              "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 60 }
+            }
+          }
+        }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["install", "uninstall"],
+      "properties": {
+        "install": { "$ref": "#/$defs/actionUri" },
+        "uninstall": { "$ref": "#/$defs/actionUri" }
+      }
+    },
+    "support": {
+      "description": "Who a customer reaches when the App misbehaves. Optional for the same reason `data.use` is, and refused by the same admission policy.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner", "contact_url", "response_target_hours"],
+      "properties": {
+        "owner": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contact_url": { "type": "string", "pattern": "^https://", "maxLength": 2048 },
+        "response_target_hours": { "type": "integer", "minimum": 1, "maximum": 720 }
+      }
+    }
+  },
+  "$defs": {
+    "qualifiedName": {
+      "description": "The one answer to \"what is a module or product identifier?\", which this schema previously gave three times and this tree eight. `compatibility.products` and `compatibility.modules` both carried `^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$`, which refuses a hyphen in the FIRST segment and therefore refuses every alran-core module id (`apps-extensions`, `shared-lib`, `core-ui-sample`) -- a product whose modules cannot be named is a product the compatibility sheet cannot describe. The pattern below is a STRICT SUPERSET of what those two fields accepted: every id the old one took is still taken, and additionally a segment may contain hyphens. It shares its shape with the grammar `properties.app_id` and `$defs/manifestId` already use in this file -- lowercase, hyphen inside a segment -- and adds the one rule that made the old pattern unusable: a segment may not END in a hyphen. Written once and `$ref`-ed, because a pattern copied into 33 schemas is a second authority that drifts, and because `ai-gateway.v2.schema.json` already answered the same question the other way round. A publisher can now read the rule instead of comparing eight spellings. The remaining 45 schemas that carry their own copy are recorded in `docs/lane-requests/integrator-64.md` section 4; they have no owner here.",
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9_-]*[a-z0-9])?)*$",
+      "maxLength": 128
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "httpsOrigin": {
+      "type": "string",
+      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "actionUri": {
+      "type": "string",
+      "pattern": "^action://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9_-]*$"
+    },
+    "manifestId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*([._-][a-z0-9]+)*$",
+      "maxLength": 128
+    },
+    "capabilityId": {
+      "description": "Byte-for-byte the `capabilityId` pattern of `contract://platform/entitlements/v2`. Repeated here on purpose rather than `$ref`-ed across documents, because the two schemas are generated separately into the TypeScript and Python contract runtimes and a cross-document reference is not something either validator can resolve; copying the pattern is the smaller risk than a reference nothing can check. A future single source for both is the contract owner's decision, recorded in `docs/lane-requests/contracts-core-1.md`.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$"
+    },
+    "settingKey": {
+      "description": "Byte-for-byte the `settingKey` pattern of `contract://platform/settings/v2`, for the same reason as `capabilityId`. Namespaced by owner so two Apps cannot claim one key.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,5}$",
+      "maxLength": 160
+    },
+    "settingsScopeKind": {
+      "description": "Byte-for-byte the `scopeKind` enum of `contract://platform/settings/v2`. It has five members and no `app` and no `installation`, and that absence is the contract as it stands rather than an oversight here: an App that needs a scope the settings service cannot store is refused at admission with a named reason, instead of being handed a scope that silently loses its value.",
+      "enum": ["device", "user", "product", "company", "platform"]
+    },
+    "settingValueType": {
+      "description": "Byte-for-byte the `valueType` enum of `contract://platform/settings/v2`.",
+      "enum": [
+        "boolean",
+        "integer",
+        "number",
+        "string",
+        "enum",
+        "duration_seconds",
+        "secret_ref",
+        "json"
+      ]
+    },
+    "dataClass": {
+      "description": "Byte-for-byte the `data_class` enum of `contract://platform/settings/v2`. Chapter 17 requires a declared data classification, and a setting nobody classified is a setting nobody knows how long to keep.",
+      "enum": ["public", "operational", "company_confidential", "personal_data", "secret"]
+    },
+    "contributionPoint": {
+      "description": "The four slots PLATFORM itself names: HQ 29.2\u2019s eleven minus the seven chapter 21\u2019s owner table already has a contribution type for. Closed, because a slot Platform does not route is a slot nobody registered a handler for, and the failure mode of leaving it open is a UI region that renders and does nothing. Adding a fifth is a change to the host\u2019s routing table, not to a manifest. A point a PRODUCT names is `productPoint` instead, and is deliberately not a member of this enum: what an LD3 channel renderer is belongs to LD3, and an enum of those names here would make Platform its second authority (chapter 12).",
+      "enum": ["settings_sections", "quick_create", "search_providers", "flow_triggers"]
+    },
+    "pointHandler": {
+      "description": "The host handler this binding is routed to. A `handler://` URI and not a bare name, because the App names a handler inside a scheme somebody resolves: a relative path or a bare string would be indistinguishable from a handler the host happens to have registered under that name.",
+      "type": "string",
+      "pattern": "^handler://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9_./-]*$",
+      "maxLength": 160
+    },
+    "pointSlot": {
+      "description": "The owning product's own name for the surface it renders, namespaced by that product. Platform routes the binding and never reads this; a Console that wants to group two Apps' sections reads a string the product chose.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,4}$",
+      "maxLength": 160
+    },
+    "pointScope": {
+      "description": "A namespaced identifier the owning product owns: an event name, or the kind of source a search provider reads. At least one dot, so a bare `crm` cannot collide across two products that both happen to call something a CRM. Platform stores and compares it and assigns no meaning to it (chapter 12).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,4}$",
+      "maxLength": 160
+    },
+    "pointSettingsSection": {
+      "description": "One section of a company settings surface. `section_key` uses `settingKey` and is therefore namespaced by the declaring App, and it is the claim this slot is exclusive on: two enabled Apps in one company may not both own `com.example.app.billing`, because the Settings surface would have two sections answering to one key and no way to choose between them. The same key in two different companies is not a collision \u2014 each company has its own settings surface.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point", "id", "handler", "slot", "section_key"],
+      "properties": {
+        "point": { "const": "settings_sections" },
+        "id": { "$ref": "#/$defs/manifestId" },
+        "handler": { "$ref": "#/$defs/pointHandler" },
+        "slot": { "$ref": "#/$defs/pointSlot" },
+        "section_key": { "$ref": "#/$defs/settingKey" },
+        "config": { "type": "object" },
+        "required_permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 160 }
+        }
+      }
+    },
+    "pointQuickCreate": {
+      "description": "One entry of the `quick_create` shell region. `command` is the `id` of a `commands` contribution in the same manifest, and it is required: a quick-create entry that names no command is a button with nothing behind it, which is the defect this slot existed to end. The reference is resolved at activation, not at parse time, because a publisher may list a command the same manifest contributes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point", "id", "handler", "slot", "command"],
+      "properties": {
+        "point": { "const": "quick_create" },
+        "id": { "$ref": "#/$defs/manifestId" },
+        "handler": { "$ref": "#/$defs/pointHandler" },
+        "slot": { "$ref": "#/$defs/pointSlot" },
+        "command": { "$ref": "#/$defs/manifestId" },
+        "config": { "type": "object" },
+        "required_permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 160 }
+        }
+      }
+    },
+    "pointSearchProvider": {
+      "description": "One source the search surface queries. `result_schema` is a JSON Schema for a single result and is required, because a search provider whose result shape is unstated is a provider the search contract cannot type and a client that has to guess. Platform evaluates the schema and never interprets it; `provider_kind` is the owning product's own name for the kind of source, namespaced by that product.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point", "id", "handler", "slot", "provider_kind", "result_schema"],
+      "properties": {
+        "point": { "const": "search_providers" },
+        "id": { "$ref": "#/$defs/manifestId" },
+        "handler": { "$ref": "#/$defs/pointHandler" },
+        "slot": { "$ref": "#/$defs/pointSlot" },
+        "provider_kind": { "$ref": "#/$defs/pointScope" },
+        "result_schema": { "type": "object" },
+        "config": { "type": "object" },
+        "required_permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 160 }
+        }
+      }
+    },
+    "pointFlowTrigger": {
+      "description": "One event a flow may start on. Distinct from the `flow_nodes` contribution, which contributes a node a flow executes once it is already running: a trigger has no node to configure, so this shape has no node fields at all and `additionalProperties: false` refuses any. `event` is namespaced and is NOT an exclusive claim \u2014 several Apps may legitimately trigger on the same event, and the flow that runs is the company's choice, not a property of the event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point", "id", "handler", "slot", "event"],
+      "properties": {
+        "point": { "const": "flow_triggers" },
+        "id": { "$ref": "#/$defs/manifestId" },
+        "handler": { "$ref": "#/$defs/pointHandler" },
+        "slot": { "$ref": "#/$defs/pointSlot" },
+        "event": { "$ref": "#/$defs/pointScope" },
+        "config": { "type": "object" },
+        "required_permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 160 }
+        }
+      }
+    },
+    "productPoint": {
+      "description": "A point the OWNING PRODUCT names, and nobody else. The leading segments are that product\u2019s module id \u2014 `one.ld3.channel_renderer`, `one.rooke.mcp_server` \u2014 so the owner is legible from the id without a lookup, and no two products can reach the same point by choosing different words. That is the whole ownership argument: LD3 29.1 says LD3 defines its extension points, and a vocabulary whose names live in a Platform enum would put Platform back in charge of them (chapter 12). The pattern refuses an unnamespaced id, so a product point can never collide with one of `contributionPoint`\u2019s four, and it requires at least one dot, so `channel_renderer` on its own is refused rather than guessed at. Two to five segments: a product, optionally a subsystem, and the surface.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*){1,4}$",
+      "maxLength": 160
+    },
+    "productPointContract": {
+      "description": "The contract a binding is routed through, named by the declaring product inside its own contract namespace: `ottili.ld3.channel-renderer/v1` for `owner_module` `one.ld3`. Namespaced, and leading with the owner\u2019s own product segment, so two products can never publish the same contract id and a host resolving that id never has to guess which product meant it. A bare `ottili/v1` is refused: every product would publish it and the first declaration would answer for all of them.",
+      "type": "string",
+      "pattern": "^ottili\\.[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*\\/v[1-9][0-9]{0,2}$",
+      "maxLength": 160
+    },
+    "productPointExclusivity": {
+      "description": "What the declaring product decided about two Apps in one company both binding this point. `company_unique` means the binding must carry an opaque `claim`, and no other committed binding of the same company may hold the same claim value: one renderer per channel, one importer per analytics source. `shared` means it must NOT carry one \u2014 several review checks on one stage are a feature, and which flow runs on one event is the company\u2019s choice. Published rather than defaulted, because it is the product\u2019s domain decision and not Platform\u2019s. A binding carrying a claim under `shared` would be a value Platform stores, never reads and never reports, which is the shape of a silent hole.",
+      "enum": ["company_unique", "shared"]
+    },
+    "productPointIsolation": {
+      "description": "The failure boundary the declaring product promises for a binding (LD3 29.3 \u201cfailure isolation\u201d). Carried on every binding row and handed to the host handler that runs it, because the host is what actually isolates. `platform_shared` is in the enum and refused by the service rather than left out, so the refusal has a name and the declaration that tried it is visible: LD3 29.4 forbids installing executable code into a core API process without an approved isolation model. Omitted means the App\u2019s own entrypoints and trust tier decide, exactly as for every other contribution.",
+      "enum": ["installation_scoped", "company_scoped", "platform_shared"]
+    },
+    "pointProductOwned": {
+      "description": "One binding to a point the owning product named. ONE uniform shape for every product point, and the reason is worth stating: the four Platform-named slots carry a field list each only because there are exactly four of them and Platform reads their meaning. There is no twelfth field list to write for a product point whose meaning the platform has never read, so a product point carries exactly what the platform can enforce without understanding it \u2014 `scope` (the product\u2019s own namespaced name for what this binding serves) and `claim` (the product\u2019s own exclusive key, required or forbidden by the declaration\u2019s `exclusivity`) \u2014 plus what every binding carries. Everything product-specific lives in `config`, checked against the `config_schema` the product published for this point.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point", "id", "handler", "slot", "scope"],
+      "properties": {
+        "point": { "$ref": "#/$defs/productPoint" },
+        "id": { "$ref": "#/$defs/manifestId" },
+        "handler": { "$ref": "#/$defs/pointHandler" },
+        "slot": { "$ref": "#/$defs/pointSlot" },
+        "scope": { "$ref": "#/$defs/pointScope" },
+        "claim": {
+          "description": "The exclusive key this binding holds in its company. Required when the declaration says `company_unique` and refused when it says `shared` \u2014 see `productPointExclusivity`. Opaque to Platform, which stores it, compares it and reports it, and assigns no meaning to it.",
+          "$ref": "#/$defs/pointScope"
+        },
+        "config": { "type": "object" },
+        "required_permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 160 }
+        }
+      }
+    }
+  }
+}

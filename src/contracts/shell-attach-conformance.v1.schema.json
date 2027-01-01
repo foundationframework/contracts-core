@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/foundation-shell-attach-conformance/v1",
+  "title": "Ottili Foundation shell attach conformance record",
+  "description": "Blueprint ch. 17 operation declaration for the shell attach surface, plus the conformance record a fresh consumer emits to prove it wired the boundary and the attach helper rather than reimplementing them. Additive only: this schema is new, it does not remove, narrow or re-type any existing wire shape, so the breaking-change gate stays green. The record is produced by `@ottili/foundation-testing/conformance` and consumed by `scripts/verify-foundation-fresh-consumer.sh`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "product_id", "boundary", "attach", "idempotency", "problem_document"],
+  "properties": {
+    "schema_version": { "const": "ottili.foundation.shell-attach-conformance/v1" },
+    "product_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The consumer product this record was emitted for."
+    },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exported", "module_id", "marker"],
+      "properties": {
+        "exported": { "type": "boolean", "description": "True when `@ottili/foundation-react/boundary` publishes `FoundationBoundary`." },
+        "module_id": { "type": "string", "const": "ottili.foundation.react/boundary" },
+        "marker": { "type": "string", "description": "The data-ottili-boundary value the rendered root carries when it gates content." }
+      }
+    },
+    "attach": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exported", "module_id", "idempotent", "disposer"],
+      "properties": {
+        "exported": { "type": "boolean", "description": "True when `@ottili/foundation-shell/attach` publishes `attachShell`." },
+        "module_id": { "type": "string", "const": "ottili.foundation.shell/attach" },
+        "idempotent": { "type": "boolean", "description": "True when re-attaching the same root returns the same disposer." },
+        "disposer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["safe_to_call_twice"],
+          "properties": {
+            "safe_to_call_twice": { "type": "boolean", "description": "True when calling the disposer after disposal is a no-op." }
+          }
+        }
+      }
+    },
+    "idempotency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["same_root_same_disposer", "distinct_roots_distinct_disposers"],
+      "properties": {
+        "same_root_same_disposer": { "type": "boolean" },
+        "distinct_roots_distinct_disposers": { "type": "boolean", "description": "Tenant isolation: two roots never share an entry." }
+      }
+    },
+    "problem_document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["invalid_root_throws", "code"],
+      "properties": {
+        "invalid_root_throws": { "type": "boolean", "description": "True when an invalid root does not throw." },
+        "code": { "type": "string", "enum": ["SHELL_ATTACH_INVALID_ROOT", "SHELL_ATTACH_DEGRADED"] }
+      }
+    },
+    "tenant_isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry_keyed_by_root", "disposer_targets_one_shell"],
+      "properties": {
+        "registry_keyed_by_root": { "type": "boolean" },
+        "disposer_targets_one_shell": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": {
+    "problemCode": {
+      "description": "The closed Platform error taxonomy (problem.v1). A domain may not invent a top-level code; it narrows through `type` and `field_errors`.",
+      "enum": [
+        "contract_violation", "unauthenticated", "reauthentication_required", "step_up_required",
+        "permission_denied", "entitlement_required", "approval_required", "company_context_required",
+        "company_access_denied", "not_found", "conflict", "revision_mismatch", "idempotency_key_required",
+        "idempotency_key_reused", "validation_failed", "unknown_scope", "unsupported_contract_version",
+        "invalid_cursor", "rate_limited", "quota_exceeded", "dependency_unavailable", "dependency_degraded",
+        "timeout", "maintenance", "not_implemented", "internal_error"
+      ]
+    }
+  }
+}

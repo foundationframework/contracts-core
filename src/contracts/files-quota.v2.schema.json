@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/files-quota/v2",
+  "title": "Ottili files — per-company byte quota (PROPOSED)",
+  "description": "Blueprint chapters 30 and 43, workstream H. A company owns a byte budget the files index consults before it reserves an upload. The budget is a ceiling, not a target: an operator may raise it and a tenant may never exceed it, and the reserve step refuses rather than waiting for the store. Additive to the frozen baseline: every member here is new.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "quota"],
+  "properties": {
+    "schema_version": { "const": "ottili.files-quota/v2" },
+    "quota": { "$ref": "#/$defs/quotaRecord" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "quotaState": {
+      "description": "`ok` is the only state a reserve step answers with; `hard` is the refusal the caller sees as `quota_exceeded`.",
+      "enum": ["ok", "hard"]
+    },
+    "quotaRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company_id", "soft_limit_bytes", "hard_limit_bytes", "used_bytes", "state", "updated_at"],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/id" },
+        "soft_limit_bytes": { "type": "integer", "minimum": 0 },
+        "hard_limit_bytes": { "type": "integer", "minimum": 0 },
+        "used_bytes": { "type": "integer", "minimum": 0 },
+        "state": { "$ref": "#/$defs/quotaState" },
+        "updated_at": { "$ref": "$defs/timestamp" },
+        "overage_bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

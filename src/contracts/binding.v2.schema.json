@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/binding/v2",
+  "title": "Ottili binding — how a company's entity type binds to a provider (blueprint §13.2)",
+  "description": "Blueprint chapter 13.2. A binding exists per company and per entity type and answers one question before any action runs: does Ottili lead (native), does an external system lead and Ottili keep a readable projection (mirror), is there no copy at all and the provider is queried live (federated), or is a migration in progress moving a mirror into native through cutover phases (migration)? The system of record and the conflict policy are decided per field group, not per entity, so a product can have its master data in an ERP and its texts in Ottili at once. Silent overwrite is forbidden: a conflict resolves as the declared policy says or becomes a manual exception. The structural property is that no credential can appear anywhere — `connection_id` points at a `platform.integrations` connection, which holds only `ottili-secret://` references owned by `platform.security`. This schema also carries `externalRef`, the mirror marker blueprint §13.3 requires on every record that mirrors or links to an external object; a record that mirrors an external object without one is a record that cannot detect divergence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "binding"],
+  "properties": {
+    "schema_version": { "const": "ottili.binding/v2" },
+    "binding": { "$ref": "#/$defs/binding" }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "format": "date-time" },
+    "revision": { "type": "string", "pattern": "^rev:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8,64}$" },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "entityType": {
+      "description": "The canonical entity this binding governs — organization, contact, product, stock, order, invoice, mail, calendar, … — lower snake_case, no namespace: the entity vocabulary is Platform-wide and a product that spelled its own would be a binding nothing could route.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,47}$"
+    },
+    "providerId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+    "connectionId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "bindingMode": {
+      "description": "native: Ottili core/app leads. mirror: external system leads; Ottili keeps a readable projection. federated: no copy, live query on demand. migration: a mirror moving to native through cutover phases.",
+      "enum": ["native", "mirror", "federated", "migration"]
+    },
+    "systemOfRecordSide": { "enum": ["ottili", "provider"] },
+    "conflictPolicy": {
+      "description": "Per field group: provider wins, Ottili wins, newest timestamp wins, or manual — manual creates an inbox exception carrying both versions. There is no silent overwrite.",
+      "enum": ["provider", "ottili", "newest", "manual"]
+    },
+    "fieldGroupMap": {
+      "description": "Field group → side or policy. Keys are field groups (snake_case); the map is open so a domain can name its own groups, and closed in value so a typo cannot become a third authority.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/systemOfRecordSide" }
+    },
+    "conflictPolicyMap": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/conflictPolicy" }
+    },
+    "maturity": {
+      "description": "Connector maturity for this entity (§13.5): 0 read only, 1 read + write, 2 + delta/webhooks, 3 + reconciliation/compensation. A capability the maturity does not cover degrades to `unsupported_by_provider` from preflight, never to an error that pretends the provider refused. An enum rather than an integer bound so the TypeScript binding is the literal union 0 | 1 | 2 | 3 the blueprint declares, not `number`.",
+      "type": "integer",
+      "enum": [0, 1, 2, 3]
+    },
+    "cutoverPhase": {
+      "description": "Migration cutover (§13.9): import → parallel → freeze → switched, in that order, each step evidenced. A phase skip is refused; a rollback path exists until switched.",
+      "enum": ["import", "parallel", "freeze", "switched"]
+    },
+    "cutover": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "plan_ref"],
+      "properties": {
+        "phase": { "$ref": "#/$defs/cutoverPhase" },
+        "plan_ref": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
+    "bindingStatus": {
+      "description": "degraded is a fact about the provider, written by the engine when a provider is unreachable — never a fabricated success state, and never left stale: recovery returns it to active.",
+      "enum": ["active", "degraded", "paused", "error"]
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_id",
+        "entity_type",
+        "mode",
+        "provider",
+        "system_of_record",
+        "conflict_policy",
+        "maturity",
+        "status",
+        "revision",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "company_id": { "$ref": "#/$defs/companyId" },
+        "entity_type": { "$ref": "#/$defs/entityType" },
+        "mode": { "$ref": "#/$defs/bindingMode" },
+        "provider": {
+          "description": "The provider that leads, or `ottili` for a native binding. A mirror, federated or migration binding must name a registered provider — pointing a binding at an unregistered provider is how a route ends up calling a host nobody allowlisted.",
+          "$ref": "#/$defs/providerId"
+        },
+        "connection_id": {
+          "description": "The connection a bound write path uses. Absent (null) is legal for native and for a federated binding that authenticates per call; present, it must name a live connection of the same company.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/connectionId" }]
+        },
+        "system_of_record": { "$ref": "#/$defs/fieldGroupMap" },
+        "conflict_policy": { "$ref": "#/$defs/conflictPolicyMap" },
+        "maturity": { "$ref": "#/$defs/maturity" },
+        "cutover": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/cutover" }],
+          "description": "Present only for mode `migration`, and only until (and including) `switched`; a non-migration binding carrying one is refused rather than silently ignored."
+        },
+        "status": { "$ref": "#/$defs/bindingStatus" },
+        "revision": { "$ref": "#/$defs/revision" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "bindingAuditEntry": {
+      "description": "One append-only step of a binding's history: who changed what, against which policy revision. A fact that can be edited is a story that can be rewritten; a mistake is a new entry.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry_id", "entity_type", "change", "occurred_at"],
+      "properties": {
+        "entry_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entity_type": { "$ref": "#/$defs/entityType" },
+        "change": {
+          "enum": ["created", "updated", "cutover", "degraded", "recovered", "revoked"]
+        },
+        "actor_id": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 128 }] },
+        "policy_revision": {
+          "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 128 }]
+        },
+        "detail": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 1024 }] },
+        "occurred_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "externalRef": {
+      "description": "Blueprint §13.3: a record that mirrors or links to an external object carries one entry per system — system, id, version (ETag/rev), last_synced_at and hash. `hash` + `version` detect divergence; without them duplicate detection and conflict handling have nothing to compare. Required on the record, not optional in spirit: a mirror without external_refs cannot prove it is still a mirror.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "id", "last_synced_at", "hash"],
+      "properties": {
+        "system": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "version": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 256 }] },
+        "last_synced_at": { "$ref": "#/$defs/timestamp" },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "externalRefs": { "type": "array", "items": { "$ref": "#/$defs/externalRef" } }
+  }
+}

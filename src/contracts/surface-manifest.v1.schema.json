@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/surface-manifest/v1",
+  "title": "Ottili Platform Surface Manifest v1",
+  "description": "Blueprint chapter 19, second half. Non-installable applications — Auth, Console, Cloud Console, Developer Portal, Foundation Lab — are surfaces, not Products and not tenant-installed Apps. A surface consumes products; it is never granted as a product entitlement (chapter 29).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "platform_surface_id",
+    "owner",
+    "host",
+    "consumes_products",
+    "required_operator_permissions",
+    "foundation_range",
+    "release_id",
+    "integrity"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.platform-surface/v1" },
+    "platform_surface_id": { "$ref": "#/$defs/dottedId" },
+    "owner": { "$ref": "#/$defs/dottedId" },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "route_base"],
+      "properties": {
+        "origin": { "$ref": "#/$defs/httpsOrigin" },
+        "route_base": {
+          "type": "string",
+          "pattern": "^/(?:[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*)*)?$"
+        }
+      }
+    },
+    "consumes_products": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/dottedId" }
+    },
+    "required_operator_permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+$" }
+    },
+    "foundation_range": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "release_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "integrity": { "$ref": "#/$defs/integrity" }
+  },
+  "$defs": {
+    "dottedId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "httpsOrigin": {
+      "type": "string",
+      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalization", "digest", "signature"],
+      "properties": {
+        "canonicalization": { "const": "rfc8785-json" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        }
+      }
+    }
+  }
+}

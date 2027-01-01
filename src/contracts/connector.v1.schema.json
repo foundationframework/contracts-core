@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/connector/v1",
+  "title": "Ottili connector manifest — how a provider's objects map to canonical ones (blueprint §13.5, §13.8)",
+  "description": "Blueprint §13.5/§13.8. Every connector ships a manifest; a connector cannot register without a valid one, because a mapping nobody can read is a mapping nobody can contract-test. The manifest is the *domain mapping* half of §13.1 — how this external system's objects and actions map to canonical ones — and deliberately nothing else: it carries no credential, no endpoint host beyond what the provider profile already publishes, and no connection. `capabilities` declares what the connector can do per entity, `maturity` the ladder it has proven (0 read, 1 write, 2 delta/webhooks, 3 reconciliation/compensation), and `operations` maps provider paths or tools to canonical actions so the sync mapper (Wave 3) can write through the Action pipeline rather than beside it. The structural property: no member can hold a secret — the word 'token' appears nowhere, and every id is an identifier, not a value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "connector_id", "provider_id", "maturity", "capabilities", "entities"],
+  "properties": {
+    "schema_version": { "const": "ottili.connector/v1" },
+    "connector_id": {
+      "description": "Stable id of the connector implementation, distinct from provider_id (one provider may ship several connectors over time — REST today, MCP tomorrow).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "provider_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+    "version": {
+      "description": "Semver of the manifest itself. A mapping change that alters what a sync writes is a version bump, so a cursor can refuse to resume across it.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "connector_kind": { "enum": ["source", "publishing", "bidirectional"] },
+    "maturity": { "type": "integer", "enum": [0, 1, 2, 3] },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entities", "operations"],
+      "properties": {
+        "entities": {
+          "description": "Canonical entity types this connector reads or writes.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,47}$" }
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "enum": ["list", "read", "create", "update", "delete"] }
+        },
+        "delta": { "type": "boolean" },
+        "webhooks": { "type": "boolean" },
+        "reconciliation": { "type": "boolean" },
+        "compensation": { "type": "boolean" }
+      }
+    },
+    "entities": {
+      "description": "Per canonical entity: which provider object it maps to and how fields correspond. This is the mapping table a developer completes after the OpenAPI importer produces the skeleton.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider_object", "fields"],
+        "properties": {
+          "provider_object": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "primary_key": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "fields": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider_field"],
+              "properties": {
+                "provider_field": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "transform": {
+                  "description": "Named, closed set of transforms — a manifest may declare a mapping function, never arbitrary code.",
+                  "enum": ["identity", "lowercase", "trim", "epoch_millis_to_iso", "iso_to_epoch_millis"]
+                },
+                "required": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "operations_map": {
+      "description": "Provider operation (path or tool) → canonical action id, so the sync mapper and the binding router agree on where a write lands.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action_id"],
+        "properties": {
+          "action_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$" },
+          "idempotency": { "enum": ["none", "key", "read_before_write"] }
+        }
+      }
+    },
+    "webhooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "signature": {
+          "enum": ["hmac_sha256", "stripe", "github", "shopify", "custom"]
+        },
+        "secret_ref": {
+          "description": "ottili-secret:// reference only — the signing secret lives in the vault, never in the manifest.",
+          "type": "string",
+          "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+        },
+        "timestamp_tolerance_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 }
+      }
+    },
+    "data_classes": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["public", "internal", "company_confidential", "personal", "special_category"] }
+    }
+  }
+}

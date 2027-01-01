@@ -1,0 +1,332 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/ooie/v2",
+  "title": "Ottili Operational Intelligence Engine v1 — point-in-time features, signal lifecycle, explanation and override",
+  "description": "Blueprint chapter 38. OOIE is an operational intelligence engine, not a general ML platform, and this schema is written to keep it that way: there is no member in which a model, a training run or a product's business meaning could be stored. Platform owns capture and signal infrastructure; a product owns its domain features and their interpretation, and a feature definition therefore names the product that owns it. Point-in-time correctness is expressed structurally. A feature value carries `as_of` *and* `observed_through`, and a computation may only read events whose `occurred_at` and whose `recorded_at` both fall at or before `as_of` — an event that happened before the cut but was recorded after it is future knowledge, and joining on `occurred_at` alone is the leak that makes a backtest look better than production ever will. Every signal starts in `shadow`: chapter 38 requires the engine to run in shadow before influencing automation, and `activated_at` is refused while `policy_gate` is absent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "signal"],
+  "properties": {
+    "schema_version": { "const": "ottili.ooie/v2" },
+    "signal": { "$ref": "#/$defs/signal" }
+  },
+  "$defs": {
+    "ownerId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "featureId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+){2,}$" },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+    },
+
+    "featureDefinition": {
+      "description": "What a feature is and who owns its meaning. `owner` must not be a Platform component: chapter 38 puts domain features in the product packages, and a definition owned by `platform.ooie` would be Platform deciding what a business number means. `inputs` lists event types rather than tables, because a feature computed from a projection is a feature computed from something that can be rebuilt differently.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "version",
+        "owner",
+        "kind",
+        "inputs",
+        "window",
+        "point_in_time",
+        "data_classes"
+      ],
+      "properties": {
+        "feature_id": { "$ref": "#/$defs/featureId" },
+        "version": { "$ref": "#/$defs/semver" },
+        "owner": { "$ref": "#/$defs/ownerId" },
+        "kind": {
+          "enum": ["count", "ratio", "duration_seconds", "amount", "recency_seconds", "flag"]
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+)+\\.v[0-9]+$" }
+        },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "seconds"],
+          "properties": {
+            "kind": { "enum": ["trailing", "calendar", "since_inception"] },
+            "seconds": { "type": ["integer", "null"], "minimum": 60, "maximum": 63113904 }
+          }
+        },
+        "point_in_time": {
+          "description": "`recorded_at_bounded` is the only correct value for a feature that will ever be backtested, and it is spelled out rather than assumed. `occurred_at_only` exists so that a feature which deliberately accepts late-arriving facts has to say so, and so the gate can refuse it as an input to an automated decision.",
+          "enum": ["recorded_at_bounded", "occurred_at_only"]
+        },
+        "data_classes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "public",
+              "operational",
+              "business_contact",
+              "customer_content",
+              "personal_data",
+              "special_category",
+              "company_confidential"
+            ]
+          }
+        },
+        "description_key": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+        }
+      }
+    },
+
+    "featureValue": {
+      "description": "One computed value, and enough context to recompute it. `observed_through` is the watermark of the event stream at computation time; when it is earlier than `as_of` the value is incomplete and `complete` is false — a value that quietly reports a partial window as a full one is the difference between a model that works and a model that looked like it worked.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "definition_version",
+        "company_id",
+        "subject",
+        "as_of",
+        "observed_through",
+        "complete",
+        "value",
+        "source_revisions"
+      ],
+      "properties": {
+        "feature_id": { "$ref": "#/$defs/featureId" },
+        "definition_version": { "$ref": "#/$defs/semver" },
+        "company_id": { "$ref": "#/$defs/companyId" },
+        "product_id": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "id"],
+          "properties": {
+            "type": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "id": { "type": "string", "minLength": 1, "maxLength": 256 }
+          }
+        },
+        "as_of": { "$ref": "#/$defs/timestamp" },
+        "observed_through": { "$ref": "#/$defs/timestamp" },
+        "complete": { "type": "boolean" },
+        "value": { "type": ["number", "boolean", "null"] },
+        "event_count": { "type": ["integer", "null"], "minimum": 0 },
+        "source_revisions": {
+          "description": "The producing domains' revisions the value was computed from. Without them a value cannot be reconciled against the state that produced it, and an explanation that cannot be reconciled is a story.",
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        }
+      }
+    },
+
+    "confidence": {
+      "description": "Chapter 38 requires confidence *and* uncertainty. A point estimate with no interval invites a reader to treat 0.61 and 0.60 as different; `sample_size` is required because an interval computed from four observations is not the same claim as one computed from four thousand.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "interval_low", "interval_high", "sample_size", "method"],
+      "properties": {
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "interval_low": { "type": "number", "minimum": 0, "maximum": 1 },
+        "interval_high": { "type": "number", "minimum": 0, "maximum": 1 },
+        "sample_size": { "type": "integer", "minimum": 0 },
+        "method": {
+          "enum": ["threshold", "baseline_deviation", "rule_ensemble", "insufficient_data"]
+        }
+      }
+    },
+
+    "explanation": {
+      "description": "Why the signal fired, in terms a person can check. `contributions` reference feature values that exist; `baseline` states what the value was compared against, because 'unusually high' with no baseline is not an explanation. Free prose is deliberately absent — a message key resolves through the catalogue, so an explanation is translatable and cannot smuggle in an unreviewed claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary_key", "contributions", "baseline"],
+      "properties": {
+        "summary_key": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$" },
+        "contributions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["feature_id", "definition_version", "observed", "weight"],
+            "properties": {
+              "feature_id": { "$ref": "#/$defs/featureId" },
+              "definition_version": { "$ref": "#/$defs/semver" },
+              "observed": { "type": ["number", "boolean", "null"] },
+              "weight": { "type": "number", "minimum": -1, "maximum": 1 }
+            }
+          }
+        },
+        "baseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["window_seconds", "statistic", "value", "computed_at"],
+          "properties": {
+            "window_seconds": { "type": "integer", "minimum": 60 },
+            "statistic": { "enum": ["mean", "median", "p95", "prior_period", "fixed_threshold"] },
+            "value": { "type": ["number", "null"] },
+            "computed_at": { "$ref": "#/$defs/timestamp" }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "ref"],
+            "properties": {
+              "kind": { "enum": ["event", "job", "audit", "receipt", "feature_value"] },
+              "ref": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "digest": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" }
+            }
+          }
+        }
+      }
+    },
+
+    "signalLifecycle": {
+      "description": "Chapter 38's lifecycle. `shadow` is where every signal definition starts and the only state reachable from `candidate`; nothing may move to `active` without a policy gate, and `suppressed` is reversible where `retired` is not.",
+      "enum": ["candidate", "shadow", "active", "suppressed", "retired"]
+    },
+
+    "policyGate": {
+      "description": "What must hold before this signal may cause anything. Chapter 38: no autonomous high-risk action without policy or approval. `autonomous` is permitted only when `risk` is `low`; the combination of `high` and `autonomous` is refused by the gate rather than discouraged in a document.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action_id", "risk", "authorization", "approval_policy"],
+      "properties": {
+        "action_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+){2,}$" },
+        "risk": { "enum": ["high", "medium", "low"] },
+        "authorization": {
+          "enum": ["autonomous", "policy_decision", "human_approval", "step_up_approval"]
+        },
+        "approval_policy": { "type": ["string", "null"], "minLength": 3, "maxLength": 128 }
+      }
+    },
+
+    "override": {
+      "description": "A person's correction of a signal, and the feedback channel chapter 38 requires. The override records the actor and the reason and never rewrites the signal: a signal that can be edited into agreeing with its reviewer produces a monitoring record that always looks accurate.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overridden_at", "actor", "verdict", "reason_code"],
+      "properties": {
+        "overridden_at": { "$ref": "#/$defs/timestamp" },
+        "actor": { "type": "object" },
+        "verdict": {
+          "enum": ["confirmed", "false_positive", "not_actionable", "duplicate", "deferred"]
+        },
+        "reason_code": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "note_key": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$" }
+      }
+    },
+
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signal_id",
+        "signal_type",
+        "definition_version",
+        "company_id",
+        "subject",
+        "raised_at",
+        "as_of",
+        "lifecycle",
+        "confidence",
+        "explanation",
+        "shadow",
+        "severity"
+      ],
+      "properties": {
+        "signal_id": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "signal_type": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+){2,}$" },
+        "definition_version": { "$ref": "#/$defs/semver" },
+        "company_id": { "$ref": "#/$defs/companyId" },
+        "product_id": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "id"],
+          "properties": {
+            "type": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "id": { "type": "string", "minLength": 1, "maxLength": 256 }
+          }
+        },
+        "raised_at": { "$ref": "#/$defs/timestamp" },
+        "as_of": {
+          "description": "The point in time the signal is a statement about. It is not `raised_at`: a signal computed from a replay is about the moment in the data, not the moment the replay ran.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "lifecycle": { "$ref": "#/$defs/signalLifecycle" },
+        "shadow": {
+          "description": "True while the signal may not cause an effect. It is a separate boolean from `lifecycle` on purpose: an `active` signal can be put back into shadow for one company during an incident without retiring the definition for everyone.",
+          "type": "boolean"
+        },
+        "severity": { "enum": ["critical", "high", "medium", "low", "informational"] },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "explanation": { "$ref": "#/$defs/explanation" },
+        "policy_gate": { "oneOf": [{ "$ref": "#/$defs/policyGate" }, { "type": "null" }] },
+        "override": { "oneOf": [{ "$ref": "#/$defs/override" }, { "type": "null" }] },
+        "activated_at": { "type": ["string", "null"], "format": "date-time" },
+        "correlation_id": { "type": ["string", "null"], "minLength": 8, "maxLength": 128 }
+      }
+    },
+
+    "shadowComparison": {
+      "description": "The monitoring record chapter 38 requires: what the signal would have done against what actually happened. It is produced only for signals in shadow, and it is the evidence a promotion out of shadow has to cite.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signal_type",
+        "definition_version",
+        "company_id",
+        "window",
+        "raised",
+        "confirmed",
+        "false_positive",
+        "unreviewed",
+        "computed_at"
+      ],
+      "properties": {
+        "signal_type": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_-]+){2,}$" },
+        "definition_version": { "$ref": "#/$defs/semver" },
+        "company_id": { "$ref": "#/$defs/companyId" },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": {
+            "from": { "$ref": "#/$defs/timestamp" },
+            "to": { "$ref": "#/$defs/timestamp" }
+          }
+        },
+        "raised": { "type": "integer", "minimum": 0 },
+        "confirmed": { "type": "integer", "minimum": 0 },
+        "false_positive": { "type": "integer", "minimum": 0 },
+        "unreviewed": { "type": "integer", "minimum": 0 },
+        "precision": {
+          "description": "Null when nothing has been reviewed. A precision of 1.0 computed from zero reviews is the number that promotes a broken signal.",
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "computed_at": { "$ref": "#/$defs/timestamp" }
+      }
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/files-sdk/v2",
+  "title": "Ottili files SDK — durable byte backend contract (PROPOSED)",
+  "description": "Blueprint chapters 30 and 43. The files SDK is the single surface the files service and every adapter import to talk to the object store. It is side-effect-free by construction (ch.13): every function takes a root and returns a value or throws a typed error, and nothing here opens a port or a network socket. Additive to the frozen baseline: every member here is new.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "backend"],
+  "properties": {
+    "schema_version": { "const": "ottili.files-sdk/v2" },
+    "backend": { "$ref": "#/$defs/backendRecord" }
+  },
+  "$defs": {
+    "storeKind": {
+      "description": "Which backend the deployment serves. `filesystem` is the durable on-disk backend this lane installs; `memory` is the dev escape hatch `--files-memory` that GAP-19 removes from the host path.",
+      "enum": ["filesystem", "memory"]
+    },
+    "backendRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store_kind", "root", "persistent", "supports_worm", "supports_retention"],
+      "properties": {
+        "store_kind": { "$ref": "#/$defs/storeKind" },
+        "root": { "type": "string" },
+        "persistent": { "type": "boolean" },
+        "supports_worm": { "type": "boolean" },
+        "supports_retention": { "type": "boolean" },
+        "store_id": { "type": ["string", "null"] },
+        "read_only": { "type": "boolean" }
+      }
+    }
+  }
+}

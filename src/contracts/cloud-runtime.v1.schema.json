@@ -1,0 +1,825 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/cloud-runtime/v1",
+  "title": "Ottili Cloud runtime — runtime nodes, workload specs, the §27.5 deployment lifecycle, routes and provider errors",
+  "description": "Blueprint §27 (Infrastructure, deployment and delivery) and ADR-0028. This contract is additive to `contract://platform/cloud/v2`: it describes the runtime layer the control plane drives — the nodes a provider manages, the workload spec a provider must accept, the persisted deployment lifecycle of §27.5, route attachments at the ingress, and the typed errors a provider may return. Four properties are structural. First, a workload spec names its image by digest only — the same `imageRef` pattern `cloud/v2` uses — so a tag cannot be deployed even by a caller that wants to. Second, an environment variable carries either a literal value or a `secretRef`, and the runtime validator refuses a spec in which a secret-shaped value sits in a literal (the shape, not the value, is what leaks). Third, the lifecycle vocabulary is exactly the §27.5 one: `queued → preparing → migrating → deploying → health_gating → active | failed → rolled_back | intervention_required`; a provider that invents a state outside it is refused at conformance. Fourth, volumes are control-plane-managed named volumes with a mount path — there is no member of this schema that can hold a host path, a Docker socket or a repository mount, so those shapes are unrepresentable rather than merely discouraged.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {
+      "const": "ottili.cloud-runtime/v1"
+    },
+    "node": {
+      "$ref": "#/$defs/node"
+    },
+    "node_heartbeat": {
+      "$ref": "#/$defs/nodeHeartbeat"
+    },
+    "workload_spec": {
+      "$ref": "#/$defs/workloadSpec"
+    },
+    "workload": {
+      "$ref": "#/$defs/workload"
+    },
+    "lifecycle_transition": {
+      "$ref": "#/$defs/lifecycleTransition"
+    },
+    "route_attachment": {
+      "$ref": "#/$defs/routeAttachment"
+    },
+    "provider_error": {
+      "$ref": "#/$defs/providerError"
+    },
+    "provider_capabilities": {
+      "$ref": "#/$defs/providerCapabilities"
+    },
+    "metrics_sample": {
+      "$ref": "#/$defs/metricsSample"
+    },
+    "log_chunk": {
+      "$ref": "#/$defs/logChunk"
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "imageRef": {
+      "description": "An immutable artifact reference. The digest suffix is required by the pattern: a tag can be moved and a deployment that names one cannot say afterwards what it ran.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._/-]{1,199}@sha256:[0-9a-f]{64}$"
+    },
+    "secretRef": {
+      "description": "The only shape a credential may take in a workload spec. A spec member cannot hold a credential value, so a plaintext secret in an environment configuration is unrepresentable rather than merely discouraged.",
+      "type": "string",
+      "pattern": "^ottili-secret://[a-z][a-z0-9-]{1,31}/(platform|company|product|environment)/[a-z][a-z0-9_-]{1,63}#v[0-9]+$"
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,47}$"
+    },
+    "domain": {
+      "description": "A domain name as the Domain Registry issues it (PAT-INF-05). Lowercase, dotted, at least one dot, no wildcard in this contract — a wildcard route is a different object the registry owns.",
+      "type": "string",
+      "pattern": "^(?!\\*)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+    },
+    "reasonCode": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "nodeStatus": {
+      "description": "The node lifecycle a provider tracks. `enrolling` is the one-time-token enrolment in flight; `cordoned` accepts no new workloads; `draining` evicts existing ones; `unreachable` means the heartbeat is stale — the node is not declared gone until an operator or policy decommissions it, because an unreachable node may still be running (the §27.5 `unknown` lesson).",
+      "enum": ["enrolling", "ready", "cordoned", "draining", "unreachable", "decommissioned"]
+    },
+    "zone": {
+      "description": "A network zone per §27.2 (public edge, control, data, worker, agent, management, observability, plus per-tenant runtime zones). Default-deny between zones except declared dependencies.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}$"
+    },
+    "resources": {
+      "description": "Hard resource envelope for one workload. `cpu_millicores` and `memory_bytes` are required because an unbounded workload is a node-level incident waiting to happen; `pids` bounds fork bombs; `storage_bytes` bounds the writable layer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu_millicores", "memory_bytes"],
+      "properties": {
+        "cpu_millicores": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "memory_bytes": {
+          "type": "integer",
+          "minimum": 16777216,
+          "maximum": 1099511627776
+        },
+        "pids": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "storage_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10995116277760
+        }
+      }
+    },
+    "envVar": {
+      "description": "One environment variable. `value` and `secret_ref` are mutually exclusive at runtime (the validator refuses a spec carrying both or neither for a secret-shaped name); a value that matches a credential shape (token-, secret-, password-, key-suffixed names) must come through `secret_ref`, never as a literal.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,127}$"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "secret_ref": {
+          "$ref": "#/$defs/secretRef"
+        }
+      }
+    },
+    "volumeMount": {
+      "description": "A control-plane-managed named volume mounted at an absolute path. There is no host path, no socket path and no bind source anywhere in this shape: the volume is created, sized and removed by the control plane, and the name is scoped per workload so two tenants cannot name-collide into each other's data.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "mount_path"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$"
+        },
+        "mount_path": {
+          "type": "string",
+          "pattern": "^/[a-z0-9_./-]{1,254}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10995116277760
+        },
+        "read_only": {
+          "type": "boolean"
+        }
+      }
+    },
+    "portMapping": {
+      "description": "One port a workload listens on. `exposure: ingress` only makes sense behind the Domain Registry + Caddy (PAT-INF-05); `internal` stays inside the workload's network zone.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "port", "exposure"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "protocol": {
+          "enum": ["http", "https", "tcp"]
+        },
+        "exposure": {
+          "enum": ["internal", "ingress"]
+        }
+      }
+    },
+    "healthJourney": {
+      "description": "One synthetic journey the health gate runs (cloud/v2 `healthJourney` semantics, runtime-shaped). A journey with no `path` is a TCP-only check; `expected_status` defaults to 200 at the validator.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["journey_id"],
+      "properties": {
+        "journey_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9._-]{1,127}$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[a-zA-Z0-9_./?=&%-]{0,511}$"
+        },
+        "expected_status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 300000
+        },
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3600000
+        },
+        "success_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "failure_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      }
+    },
+    "healthProbe": {
+      "description": "Liveness and readiness are distinct: a workload may be alive and not ready (still migrating), and the health gate treats them differently. `startup_grace_ms` is the window in which a failing liveness probe does not count yet.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["liveness", "readiness"],
+      "properties": {
+        "liveness": {
+          "$ref": "#/$defs/healthJourney"
+        },
+        "readiness": {
+          "$ref": "#/$defs/healthJourney"
+        },
+        "startup_grace_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        }
+      }
+    },
+    "restartPolicy": {
+      "description": "What the runtime does when the workload exits. `always` is for long-lived services; `on_failure` for jobs; `none` keeps the exit visible instead of hiding it in a restart loop.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy"],
+      "properties": {
+        "policy": {
+          "enum": ["none", "on_failure", "always"]
+        },
+        "max_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "initial_backoff_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3600000
+        },
+        "max_backoff_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 86400000
+        }
+      }
+    },
+    "workloadSpec": {
+      "description": "The complete description of one workload instance. Required: an image by digest, a resource envelope, and labels carrying `company_id`, `environment` and `release_id` — a workload that cannot say whose it is, for which release, is refused at admission. Everything else has a conservative default decided by the validator (read-only root filesystem, dropped capabilities, no host network), and a spec may only tighten those defaults, never loosen them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "resources", "labels"],
+      "properties": {
+        "image": {
+          "$ref": "#/$defs/imageRef"
+        },
+        "resources": {
+          "$ref": "#/$defs/resources"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 64
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 64
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/envVar"
+          },
+          "maxItems": 256
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/volumeMount"
+          },
+          "maxItems": 32
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/portMapping"
+          },
+          "maxItems": 32
+        },
+        "health": {
+          "$ref": "#/$defs/healthProbe"
+        },
+        "journeys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/healthJourney"
+          },
+          "maxItems": 16
+        },
+        "restart_policy": {
+          "$ref": "#/$defs/restartPolicy"
+        },
+        "network_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "labels": {
+          "description": "A closed label vocabulary, not an open map: `company_id`, `environment` and `release_id` are required so a workload always says whose it is and for which release; the optional members name the workload type, the app, the release version and the controller that owns it. A label value is never a secret (the validator refuses credential-shaped values). Adding a member is additive; a producer may only use members declared here.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["company_id", "environment", "release_id"],
+          "properties": {
+            "company_id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]{1,15}_[0-9A-HJKMNPQRSTVWXYZ]{16,32}$"
+            },
+            "environment": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,47}$"
+            },
+            "release_id": {
+              "$ref": "#/$defs/id"
+            },
+            "workload_type": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,63}$"
+            },
+            "app": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,63}$"
+            },
+            "version": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "managed_by": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,63}$"
+            }
+          }
+        },
+        "node_selector": {
+          "description": "Label constraints a node must satisfy. Placement honours them; a node that satisfies none is a `capacity` finding, never a silent fall-through to another node. An open map: keys are label names, values are label values (bounded length, validated by the runtime, not by the schema validator, which does not check map value types).",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+          }
+        }
+      }
+    },
+    "workloadState": {
+      "description": "The runtime state of one workload instance — distinct from the §27.5 deployment lifecycle above it. A deployment in `health_gating` has workloads in `running` or `healthy`; the two vocabularies never merge.",
+      "enum": [
+        "pending",
+        "pulling",
+        "created",
+        "running",
+        "healthy",
+        "unhealthy",
+        "restarting",
+        "stopped",
+        "failed",
+        "destroyed"
+      ]
+    },
+    "workload": {
+      "description": "A workload instance as the control plane persists it. `spec_digest` is the canonical digest of the spec it was created from; re-admitting a different spec under the same workload id is a conflict, never an in-place edit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload_id",
+        "company_id",
+        "environment_id",
+        "release_id",
+        "state",
+        "spec_digest",
+        "image",
+        "revision",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "workload_id": {
+          "$ref": "#/$defs/id"
+        },
+        "company_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9A-HJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "environment_id": {
+          "$ref": "#/$defs/id"
+        },
+        "release_id": {
+          "$ref": "#/$defs/id"
+        },
+        "deployment_id": {
+          "$ref": "#/$defs/id"
+        },
+        "node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "$ref": "#/$defs/workloadState"
+        },
+        "spec_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "image": {
+          "$ref": "#/$defs/imageRef"
+        },
+        "health": {
+          "description": "Last observed health: `unknown` is a first-class answer — a workload that has not been probed is not healthy.",
+          "enum": ["unknown", "healthy", "unhealthy", "degraded"]
+        },
+        "exit_reason": {
+          "$ref": "#/$defs/reasonCode"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "lifecycleState": {
+      "description": "Blueprint §27.5, verbatim: `queued → preparing → migrating → deploying → health_gating → active | failed → rolled_back | intervention_required`. Every transition is recorded with evidence; retries are idempotent. `intervention_required` is the state a deployment lands in when the automatic paths are exhausted and a human must decide — it is not `failed`.",
+      "enum": [
+        "queued",
+        "preparing",
+        "migrating",
+        "deploying",
+        "health_gating",
+        "active",
+        "failed",
+        "rolled_back",
+        "intervention_required"
+      ]
+    },
+    "lifecycleTransition": {
+      "description": "One recorded transition of the §27.5 lifecycle. `evidence_ref` points at the evidence bundle that justifies the transition (deployment plan digest, health verdict, rollback manifest); a transition without evidence is `unknown`-shaped and the reconcile loop refuses to advance on it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deployment_id", "to", "at"],
+      "properties": {
+        "deployment_id": {
+          "$ref": "#/$defs/id"
+        },
+        "from": {
+          "$ref": "#/$defs/lifecycleState"
+        },
+        "to": {
+          "$ref": "#/$defs/lifecycleState"
+        },
+        "at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence_ref": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "reason_code": {
+          "$ref": "#/$defs/reasonCode"
+        }
+      }
+    },
+    "routeStatus": {
+      "enum": ["pending", "attached", "detached", "failed"]
+    },
+    "routeAttachment": {
+      "description": "One route at the ingress: a domain from the versioned Domain Registry bound to a workload port. Route activation is the last step of a deployment (PAT-INF-05); a route attaches only after the health gate passes, and detaches on teardown or rollback.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["route_id", "domain", "workload_id", "port", "status"],
+      "properties": {
+        "route_id": {
+          "$ref": "#/$defs/id"
+        },
+        "domain": {
+          "$ref": "#/$defs/domain"
+        },
+        "workload_id": {
+          "$ref": "#/$defs/id"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "status": {
+          "$ref": "#/$defs/routeStatus"
+        },
+        "ingress_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "attached_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "drifted": {
+          "description": "True once the drift loop has observed the live ingress differing from the registry-generated config; false again after reconcile.",
+          "type": "boolean"
+        }
+      }
+    },
+    "providerError": {
+      "description": "The typed error vocabulary every provider returns. A provider raises a `RuntimeProviderError` carrying one of these codes; the control plane's reactions (retry, block, page) are keyed on the code, never on the message. `retryable` is the provider's own judgement; the control plane applies its own budget on top.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": {
+          "enum": [
+            "node_unreachable",
+            "node_not_found",
+            "node_cordoned",
+            "capacity_exceeded",
+            "quota_exceeded",
+            "invalid_state",
+            "image_pull_failed",
+            "image_digest_mismatch",
+            "signature_verification_failed",
+            "invalid_spec",
+            "health_probe_failed",
+            "route_attach_failed",
+            "route_detach_failed",
+            "idempotency_conflict",
+            "timeout",
+            "cancelled",
+            "unauthorized",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "workload_id": {
+          "$ref": "#/$defs/id"
+        },
+        "details": {
+          "description": "Flat string context for the error (dimension names, requested vs capacity, …). Never a nested object, never an exception dump, never a secret.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        }
+      }
+    },
+    "providerCapabilities": {
+      "description": "What a provider says it can do. The conformance suite runs every method listed here; a provider that lists a method and fails it fails conformance, and a provider that omits a method the control plane calls is refused at wire-up — capabilities are a promise, not a suggestion.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "methods"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^v[0-9]+$"
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "registerNode",
+              "heartbeat",
+              "prepare",
+              "pullImage",
+              "createWorkload",
+              "start",
+              "stop",
+              "restart",
+              "healthProbe",
+              "attachRoute",
+              "detachRoute",
+              "logs",
+              "metrics",
+              "destroy",
+              "capabilities"
+            ]
+          },
+          "maxItems": 32
+        },
+        "idempotent_methods": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "registerNode",
+              "prepare",
+              "pullImage",
+              "createWorkload",
+              "start",
+              "stop",
+              "restart",
+              "attachRoute",
+              "detachRoute",
+              "destroy"
+            ]
+          },
+          "maxItems": 16
+        },
+        "streaming_methods": {
+          "type": "array",
+          "items": {
+            "enum": ["logs", "metrics", "heartbeat"]
+          },
+          "maxItems": 8
+        }
+      }
+    },
+    "node": {
+      "description": "A runtime node a provider manages. `address` comes from configuration or the Domain Registry, never from a fixed host baked into code; `capacity` is the node's own report (heartbeat-refreshed), and placement treats a stale capacity as `unknown`, never as free.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node_id",
+        "name",
+        "address",
+        "status",
+        "capacity",
+        "capabilities",
+        "enrolled_at",
+        "revision"
+      ],
+      "properties": {
+        "node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$"
+        },
+        "address": {
+          "description": "How the control plane reaches the node agent: an mTLS endpoint. The pattern refuses a bare hostname or IP without a port and refuses credential material in the address.",
+          "type": "string",
+          "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._/-]{0,127})?$"
+        },
+        "zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "status": {
+          "$ref": "#/$defs/nodeStatus"
+        },
+        "capacity": {
+          "$ref": "#/$defs/resources"
+        },
+        "allocated": {
+          "description": "What the node currently has committed. The provider keeps this honest; the control plane cross-checks it at admission.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu_millicores": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "memory_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pids": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "storage_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "workloads": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{1,63}$"
+          },
+          "maxItems": 64
+        },
+        "agent_version": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "labels": {
+          "description": "Node labels: an open map of label name to label value. The vocabulary a placement honours is owned by the control plane's configuration, not by this schema.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+          }
+        },
+        "enrolled_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "last_heartbeat": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "nodeHeartbeat": {
+      "description": "One heartbeat from a node: liveness plus a fresh capacity report. A heartbeat older than the configured staleness window marks the node `unreachable`; the mark is reversible — a heartbeat that arrives again clears it — and an unreachable node's workloads are `unknown`, not gone.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node_id", "at"],
+      "properties": {
+        "node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "capacity": {
+          "$ref": "#/$defs/resources"
+        },
+        "state": {
+          "enum": ["ok", "degraded", "draining"]
+        },
+        "agent_version": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "metricsSample": {
+      "description": "One metrics observation for a workload: a flat set of named values with a timestamp. The metering pipeline (Phase 5) consumes these; a sample never carries a label of unbounded cardinality (company, workload and environment are bounded by the control plane's own vocabulary).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workload_id", "at", "values"],
+      "properties": {
+        "workload_id": {
+          "$ref": "#/$defs/id"
+        },
+        "at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "values": {
+          "description": "Metric name to value. An open map: the metering vocabulary is owned by the metering pipeline's configuration, and the schema validator does not check map value types — the producer guarantees numbers.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "maxProperties": 64
+        }
+      }
+    },
+    "logChunk": {
+      "description": "A bounded chunk of a workload's logs, stream-tagged (`stdout`/`stderr`). Log content is opaque to the control plane except for the secret scrubber; the chunk never carries a credential (the agent scrubs before sending).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workload_id", "stream", "at", "lines"],
+      "properties": {
+        "workload_id": {
+          "$ref": "#/$defs/id"
+        },
+        "stream": {
+          "enum": ["stdout", "stderr"]
+        },
+        "at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "maxItems": 1000
+        }
+      }
+    }
+  }
+}

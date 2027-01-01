@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/domain-manifest/v1",
+  "title": "Ottili Domain Manifest v1",
+  "description": "Blueprint chapter 26 and CURRENT_STATE_EVIDENCE section 10: `auth.ottili.one` is the sole canonical interactive Auth domain, while the frozen O tree still carries `login.ottili.one` in `config/platform_registry/product_registry.yaml` and both in `config/product_truth/domain_routes.yaml`. The Registry is the single authority that resolves that contradiction. A new manifest may never name `login.ottili.one`: the `host` pattern rejects it outright, and the Registry additionally rejects a second claim on `interactive_auth`. A deprecated host may appear only under `redirects_to`, with a window and a removal gate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "domain_id",
+    "host",
+    "owner",
+    "purpose",
+    "environment",
+    "tls",
+    "integrity"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.domain/v1" },
+    "domain_id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "host": {
+      "description": "The DNS host this manifest claims. The negative lookahead is the machine-readable form of the blueprint's removal decision for the legacy interactive auth host.",
+      "type": "string",
+      "pattern": "^(?!login\\.ottili\\.one$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "owner": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)*$" },
+    "purpose": {
+      "description": "Exactly one authority per purpose per environment. `interactive_auth` is singleton platform-wide.",
+      "enum": [
+        "interactive_auth",
+        "public_api",
+        "internal_api",
+        "console",
+        "developer_portal",
+        "product_surface",
+        "public_web",
+        "status",
+        "docs",
+        "trust_center"
+      ]
+    },
+    "environment": { "enum": ["integration", "staging", "production"] },
+    "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_version", "hsts"],
+      "properties": {
+        "min_version": { "enum": ["1.2", "1.3"] },
+        "hsts": { "type": "boolean" }
+      }
+    },
+    "redirects_to": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["host", "window_ends_at", "removal_gate"],
+      "properties": {
+        "host": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+        },
+        "window_ends_at": { "type": "string", "format": "date-time" },
+        "removal_gate": { "type": "string", "minLength": 10, "maxLength": 512 }
+      }
+    },
+    "integrity": { "$ref": "#/$defs/integrity" }
+  },
+  "$defs": {
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalization", "digest", "signature"],
+      "properties": {
+        "canonicalization": { "const": "rfc8785-json" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key_id", "algorithm", "value"],
+          "properties": {
+            "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "algorithm": { "const": "ed25519" },
+            "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+          }
+        }
+      }
+    }
+  }
+}

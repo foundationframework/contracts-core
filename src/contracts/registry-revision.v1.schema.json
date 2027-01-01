@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.ottili.one/platform/registry-revision/v1",
+  "title": "Ottili Registry revision",
+  "description": "Workstream B. Every registry record is written as an immutable, signed revision in a per-record hash chain. `record_digest` covers the record; `chain_digest` covers the previous chain digest, the sequence and the record digest, so editing any historical revision invalidates every later one. Mutations are expected-revision-bound: a writer states the revision it believes is current, and a mismatch is a conflict rather than a lost update.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "revision_id",
+    "sequence",
+    "record_kind",
+    "record_id",
+    "previous_revision_id",
+    "previous_chain_digest",
+    "operation",
+    "created_at",
+    "created_by",
+    "record",
+    "record_digest",
+    "chain_digest",
+    "signature"
+  ],
+  "properties": {
+    "schema_version": { "const": "ottili.registry-revision/v1" },
+    "revision_id": { "type": "string", "pattern": "^rev_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$" },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "record_kind": {
+      "enum": [
+        "product",
+        "platform_surface",
+        "app",
+        "domain",
+        "route",
+        "capability_range",
+        "release"
+      ]
+    },
+    "record_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "previous_revision_id": {
+      "type": ["string", "null"],
+      "pattern": "^rev_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+    },
+    "previous_chain_digest": {
+      "type": ["string", "null"],
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "operation": { "enum": ["create", "update", "deprecate", "revoke"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "created_by": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor_type", "actor_id", "audience"],
+      "properties": {
+        "actor_type": { "enum": ["user", "service_account", "bimbo", "system"] },
+        "actor_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}_[0-9ABCDEFGHJKMNPQRSTVWXYZ]{16,32}$"
+        },
+        "audience": {
+          "enum": ["ottili.interactive", "ottili.service", "ottili.bimbo", "ottili.system"]
+        }
+      }
+    },
+    "record": { "type": "object" },
+    "record_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "chain_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "algorithm", "value"],
+      "properties": {
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "algorithm": { "const": "ed25519" },
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+      }
+    }
+  }
+}
